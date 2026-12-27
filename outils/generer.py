@@ -45,7 +45,18 @@ def nom_et_anime(cellule, defaut):
     return [m.group(1), m.group(2)] if m and defaut is None else [cellule, defaut or ""]
 
 
+def verifier_cle():
+    """Le site est public : on refuse de publier sans clé, ou avec une clé secrète."""
+    m = re.search(r'CLE\s*=\s*"([^"]*)"', (RACINE / "docs" / "config.js").read_text(encoding="utf-8-sig"))
+    cle = m.group(1).strip() if m else ""
+    if cle.startswith("sb_secret_"):
+        sys.exit("STOP : docs\\config.js contient la clé SECRÈTE. Remplace-la par la clé « publishable » (sb_publishable_...). Rien n'a été publié.")
+    if not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]{20,}", cle):
+        sys.exit("Il manque la clé Supabase dans docs\\config.js : remplace COLLE_ICI par la clé « publishable » (sb_publishable_...). Rien n'a été publié.")
+
+
 def main():
+    verifier_cle()
     base = trouver_base()
     personnages, lieux, questions, vus, notes, images = [], [], [], set(), [], {}
     for note in base.rglob("*.md"):
