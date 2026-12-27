@@ -55,6 +55,19 @@ def verifier_cle():
         sys.exit("Il manque la clé Supabase dans docs\\config.js : remplace COLLE_ICI par la clé « publishable » (sb_publishable_...). Rien n'a été publié.")
 
 
+def versionner():
+    """Ajoute ?v=... aux fichiers du site, différent à chaque nouveauté. Sans ça, les navigateurs gardent
+    les anciens dix minutes, ou mélangent anciens et nouveaux, et la page reste blanche."""
+    docs = RACINE / "docs"
+    fichiers = [docs / "index.html", docs / "style.css", *sorted(docs.glob("*.js"))]
+    textes = [re.sub(r"\.(js|css)\?v=\w+", r".\1", f.read_bytes().decode("utf-8")) for f in fichiers]
+    version = hashlib.sha256("".join(textes).replace("\r", "").encode()).hexdigest()[:8]
+    for f, texte in zip(fichiers, textes):
+        texte = re.sub(r'((?:from "\./|src="|href=")\w+\.(?:js|css))"', rf'\1?v={version}"', texte)
+        if texte.encode("utf-8") != f.read_bytes():
+            f.write_bytes(texte.encode("utf-8"))
+
+
 def main():
     verifier_cle()
     base = trouver_base()
@@ -102,6 +115,7 @@ def main():
     (RACINE / "docs" / "donnees.js").write_text(
         "// Généré depuis le coffre Obsidian par outils/generer.py : ne pas modifier à la main.\nexport default "
         + json.dumps(donnees, ensure_ascii=False, separators=(",", ":")) + ";\n", encoding="utf-8", newline="\n")
+    versionner()
     print(f"{len(personnages)} paires de personnages, {len(lieux)} lieux, {len(questions)} questions, {len(images)} images (version {version})")
 
 

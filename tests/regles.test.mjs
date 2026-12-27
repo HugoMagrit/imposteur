@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import donnees from "../docs/donnees.js";
-import { groupes, tirables, distribuer, points, equipes, distribuerDuel } from "../docs/regles.js";
+import { groupes, tirables, distribuer, points, equipes, distribuerDuel, simple } from "../docs/regles.js";
 
 for (const mode of ["personnage", "lieu"]) for (const regle of ["ignore", "sait", "sans"]) for (const nb of [3, 5, 8])
   test(`${mode} ${regle} ${nb} joueurs : un seul imposteur, cartes cohérentes`, () => {
@@ -53,4 +53,9 @@ test("duel : deux personnages différents du même animé, chacun commence à so
     vus.add(d.anime);
   }
   assert.equal(vus.size, animes.length);
+});
+
+test("duel : deux personnages du même animé n'ont jamais le même nom simplifié (sinon on gagnerait à tort)", () => {
+  assert.equal(simple("Évoli"), simple("evoli "));
+  for (const [g, l] of equipes(donnees)) assert.equal(new Set(l.map((x) => simple(x[0])).filter(Boolean)).size, l.length, g);
 });

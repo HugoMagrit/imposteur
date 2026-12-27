@@ -85,7 +85,7 @@ details section { margin-top: 1rem; }
 .tableau ul { flex: 1; display: grid; gap: .45rem; align-content: start; line-height: 1.35; overflow-wrap: anywhere; }
 .tableau small { display: block; }
 .tableau .lien { font-size: .9375rem; color: var(--doux); }
-mark { font-weight: 900; padding: 0 .4rem; border-radius: 3px; color: #fff; }
+mark { font-weight: 900; padding: 0 .4rem; border-radius: 3px; color: #fff; white-space: nowrap; }
 .oui { background: #1c6b41; }
 .non { background: var(--rouge); }
 .verdict { font-size: 1.1875rem; }
@@ -104,23 +104,36 @@ mark { font-weight: 900; padding: 0 .4rem; border-radius: 3px; color: #fff; }
 .macarte img[src*="PokeAPI"], .reponse img[src*="PokeAPI"] { object-fit: contain; object-position: center; }
 
 /* Duel */
+/* À qui le tour : collé en haut. Rouge plein : à toi (ou écran partagé) ; contour clair : on attend l'autre. */
+.tour { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 1; display: flex; gap: .5rem; padding: .6rem 0; margin: -.6rem 0; background: var(--fond); font-weight: 900; line-height: 1.25; }
+.tour span { flex: 1; min-width: 0; display: grid; align-items: center; padding: .7rem .85rem; color: var(--doux); background: var(--plan); border: 1px solid var(--bord); border-radius: var(--r); overflow-wrap: anywhere; }
+.tour .joue, .tour .attendu { flex: 2; color: #fff; font-size: 1.25rem; }
+.tour .joue { background: var(--rouge); border-color: var(--rouge); }
+.tour .attendu { border-color: var(--doux); }
 .savoir > div { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
-.savoir > div > div { background: var(--plan); border: 1px solid var(--bord); border-top: 4px solid var(--bord); border-radius: var(--r); padding: .6rem .8rem; min-width: 0; overflow-wrap: anywhere; }
+.savoir > div > div { background: var(--plan); border: 1px solid var(--bord); border-top: 4px solid var(--rouge-vif); border-radius: var(--r); padding: .6rem .8rem; min-width: 0; overflow-wrap: anywhere; }
 .savoir .plus { border-top-color: #2f9e63; }
-.savoir .moins { border-top-color: var(--rouge-vif); }
 .grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.9rem, 1fr)); gap: .45rem; }
-.grille button { display: flex; flex-direction: column; background: var(--plan); border: 1px solid var(--bord); border-radius: var(--r); overflow: hidden; padding: 0; min-height: 3.5rem; }
+.grille button { display: flex; flex-direction: column; background: var(--plan); border: 1px solid var(--bord); border-radius: var(--r); overflow: hidden; padding: 0; min-height: 3.5rem; scroll-margin: 6rem 0 9rem; }
 .grille img { width: 100%; aspect-ratio: 1; object-fit: cover; object-position: top; }
 .grille img[src*="PokeAPI"] { object-fit: contain; }
 .grille span { flex: 1; display: grid; place-items: center; width: 100%; padding: .3rem .2rem; font-size: .8125rem; line-height: 1.2; overflow-wrap: anywhere; }
-.grille button:hover { border-color: var(--doux); }
-.grille [aria-pressed=true] { border-color: #fff; outline: 2px solid #fff; background: var(--rouge); }
+.grille button:hover:enabled { border-color: var(--doux); }
+.grille button:disabled { cursor: default; }
+.grille.barrer img { filter: grayscale(1); opacity: .65; }
 .grille .barre img { opacity: .2; }
 .grille .barre span { text-decoration: line-through; color: var(--doux); }
-.grille .barre[aria-pressed=true] span { color: #fff; }
+.grille .choisi { border-color: #fff; outline: 2px solid #fff; background: var(--rouge); }
+.grille .choisi span { color: #fff; }
 .bas { position: sticky; bottom: 0; background: var(--fond); border-top: 1px solid var(--bord); padding: .75rem 0 max(.75rem, env(safe-area-inset-bottom)); margin: 0 -4px -1rem; padding-inline: 4px; display: grid; gap: .5rem; }
-.grille button { scroll-margin: 1rem 0 13rem; }
 .bas .lien { justify-self: center; padding: .25rem 0; }
+.bas.rep { margin-bottom: 0; border-top: 0; padding-block: .25rem; }
+.gros.plus { background: #1c6b41; border-color: #1c6b41; }
+.gros.plus:hover { background: #237f4e; }
 .face { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; }
-.autre { background: var(--plan); border: 1px solid var(--bord); }
+.neutre { background: var(--plan); border: 1px solid var(--bord); }
+.petite { padding: .5rem .6rem; }
+.petite img { width: 3rem; height: 3.5rem; }
+.petite .nom b { font-size: 1.125rem; }
+.petite .nom i { font-size: .9375rem; color: var(--doux); }
 #autre .ligne { margin-top: .5rem; }

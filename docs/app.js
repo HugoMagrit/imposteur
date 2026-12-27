@@ -1,8 +1,8 @@
-import donnees from "./donnees.js";
-import { hasard, melanger, tirables, cle, distribuer, distribuerDuel, points } from "./regles.js";
-import { app, h, lire, garder, afficher, TEXTES, fiche, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages, EQUIPES } from "./commun.js";
-import { savoir, grille, barreActions, autreNom, boutonsReponse, devoiles, montrerChoix } from "./duel.js";
-import { creer, rejoindre, reprendre } from "./salle.js";
+import donnees from "./donnees.js?v=81a46f5d";
+import { hasard, melanger, tirables, cle, distribuer, distribuerDuel, points, simple } from "./regles.js?v=81a46f5d";
+import { app, h, lire, garder, afficher, TEXTES, fiche, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages, EQUIPES } from "./commun.js?v=81a46f5d";
+import { REGLE_DUEL, de, bandeau, savoir, annonce, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquer, montrerChoix, devoiles } from "./duel.js?v=81a46f5d";
+import { creer, rejoindre, reprendre } from "./salle.js?v=81a46f5d";
 
 const graineNeuve = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (o) => o.toString(36)).join("");
 
@@ -31,7 +31,7 @@ function choisirMode() {
     <div class="cases">
       <button class="case" data-a="mode" data-v="personnage"><strong>Personnage</strong><span>Tout le monde a le même, sauf un. Dites un mot chacun, trouvez l'intrus.</span></button>
       <button class="case" data-a="mode" data-v="lieu"><strong>Lieu</strong><span>L'imposteur ne sait pas où vous êtes. Posez-vous des questions pour le coincer.</span></button>
-      <button class="case" data-a="mode" data-v="duel"><strong>Duel</strong><span>À deux. Vos personnages viennent du même animé : trouve celui de l'autre en comparant leur force.</span></button>
+      <button class="case" data-a="mode" data-v="duel"><strong>Duel</strong><span>À deux. ${REGLE_DUEL}</span></button>
     </div>`, { retour: () => accueil(), mode: preparer });
 }
 
@@ -97,7 +97,7 @@ function commencer(manche) {
   partie.manche = manche;
   if (partie.mode === "duel") {
     const d = distribuerDuel({ equipes: EQUIPES, animes: partie.animes, graine: partie.graine, manche });
-    e = { ...d, cartes: d.caches.map((mot) => ({ mot, averti: false })), tour: d.premier, dits: [[], []], barres: [new Set(), new Set()], choix: null, question: null, info: "" };
+    e = { ...d, cartes: d.caches.map((mot) => ({ mot, averti: false })), tour: d.premier, dits: [[], []], barres: [new Set(), new Set()], choix: null, question: null };
     return passer(0);
   }
   e = { ...distribuer({ paquet: paquet(), graine: partie.graine, manche, nb: partie.noms.length, mode: partie.mode, regle: partie.regle }),
@@ -149,48 +149,52 @@ function passer(i) {
 }
 
 function revoir(i) {
-  afficher(`${entete()}<h1>Carte de ${h(partie.noms[i])}</h1><p>Seulement ${h(partie.noms[i])} regarde l'écran.</p>${carte(i)}
+  afficher(`${entete()}<h1>Carte ${de(h(partie.noms[i]))}</h1><p>Seulement ${h(partie.noms[i])} regarde l'écran.</p>${carte(i)}
     <button class="gros" data-a="retour">Reprendre la manche</button>`, { retour: table, quitter });
   brancherCarte();
 }
 
 /* ---------- Duel sur un seul téléphone ---------- */
 
-function tableDuel(garde = false) {
+function tableDuel() {
   const qui = e.tour % 2, autre = 1 - qui;
-  const [moi, lui] = [qui, autre].map((i) => h(partie.noms[i]));
-  const barres = e.barres[qui];
-  const redessiner = () => tableDuel(true);
-  const noter = (nom, rep) => { e.dits[autre].push({ nom, rep }); e.tour++; e.choix = e.question = null; };
-  const demander = (nom) => { if (nom) { e.question = nom; e.info = ""; tableDuel(); } };
+  const noms = partie.noms.map(h), barres = e.barres[qui];
   const communs = { quitter, revoir: (i) => revoir(+i) };
+  const carteDe = (i, texte) => `<button class="lien" data-a="revoir" data-v="${i}">${texte}</button>`;
   if (e.question) {
-    return afficher(`${entete()}<h1>${lui}, réponds</h1><p class="question">Ton personnage est-il plus fort que ${h(e.question)} ?</p>${boutonsReponse(false)}
-      <p class="note">Si c'est ton propre personnage, réponds « À égalité ».</p><button class="lien" data-a="annuler">Changer de question</button>`,
-    { ...communs, rep: (r) => { noter(e.question, r); tableDuel(); }, annuler: () => { e.question = null; tableDuel(); } });
+    return afficher(`${entete()}${bandeau(noms, autre, true)}<h1>${noms[qui]} a choisi ${h(e.question)}</h1>
+      <p>${noms[autre]}, dis si ton personnage est plus fort ou moins fort.</p>
+      ${proposee(e.persos, e.question)}${barreReponse(e.question)}
+      <p class="outils">${carteDe(autre, "Revoir ma carte")}<button class="lien" data-a="annuler">Changer de personnage</button></p>`, {
+      ...communs,
+      annuler: () => { e.question = null; tableDuel(); },
+      rep: (rep) => { e.dits[autre].push({ nom: e.question, rep }); e.tour++; e.question = e.choix = null; tableDuel(); },
+    });
   }
-  afficher(`${entete()}<h1>${moi}, trouve le personnage de ${lui}</h1>${e.info ? `<p class="note" role="status">${h(e.info)}</p>` : ""}
-    <p>Animé : <strong>${h(e.anime)}</strong>. Pose une question, ou annonce un nom si tu es sûr de toi.</p>
-    ${savoir(`Le personnage de ${lui}`, e.dits[autre])}${grille(e.persos, e.choix, barres)}${autreNom}
-    <p class="outils">${[qui, autre].map((i) => `<button class="lien" data-a="revoir" data-v="${i}">Carte de ${h(partie.noms[i])}</button>`).join("")}</p>
-    ${barreActions(e.choix, barres, true)}`, {
+  const proposer = (nom) => {
+    if (!nom) return;
+    if (simple(nom) === simple(e.caches[autre][0])) { partie.scores[qui]++; return finDuel(qui); }
+    e.question = nom; tableDuel();
+  };
+  const marque = () => marquer(e.choix, barres);
+  afficher(`${entete()}${bandeau(noms, qui, false)}${annonce(noms[qui], e.dits[qui].at(-1))}
+    <h1>${noms[qui]}, choisis un personnage</h1>
+    <p>Animé : <strong>${h(e.anime)}</strong>.${e.dits[autre].length ? "" : ` ${noms[autre]} dira si le sien est plus fort ou moins fort. Si c'est justement le sien, tu gagnes.`}</p>
+    ${savoir(`Le personnage ${de(noms[autre])} est`, e.dits[autre])}
+    ${grille(e.persos, "choisir", new Set(e.dits[autre].map((d) => d.nom)))}${autreNom}
+    <p class="outils">${[qui, autre].map((i) => carteDe(i, `Carte ${de(noms[i])}`)).join("")}</p>${barreChoix}`, {
     ...communs,
-    choisir: (n) => { e.choix = e.choix === n ? null : n; redessiner(); montrerChoix(); },
-    barrer: () => { barres.has(e.choix) ? barres.delete(e.choix) : barres.add(e.choix); e.choix = null; redessiner(); },
-    demander: () => demander(e.choix),
-    demanderAutre: () => demander(app.querySelector("#autre-nom").value.trim()),
-    deviner: () => {
-      const nom = e.choix;
-      if (nom === e.caches[autre][0]) { partie.scores[qui]++; return finDuel(qui); }
-      noter(nom, "rate");
-      e.info = `Raté : ce n'était pas ${nom}. Le tour passe.`;
-      tableDuel();
-    },
-  }, garde);
+    choisir: (n) => { e.choix = e.choix === n ? null : n; marque(); montrerChoix(); },
+    barrer: (n) => { barres.delete(n) || barres.add(n); e.choix = null; marque(); },
+    proposer: () => proposer(e.choix),
+    proposerAutre: () => proposer(nomSaisi(e.persos)),
+  });
+  marque();
 }
 
 function finDuel(gagnant) {
-  afficher(`${entete()}<h1>${h(partie.noms[gagnant])} a trouvé</h1>
+  afficher(`${entete()}<h1>${h(partie.noms[gagnant])} a gagné</h1>
+    <p class="verdict">Le personnage ${de(h(partie.noms[1 - gagnant]))} était bien <strong>${h(e.caches[1 - gagnant][0])}</strong>.</p>
     ${devoiles(partie.noms.map((n, i) => [`${h(n)} avait`, e.caches[i]]))}
     <h2>Scores</h2><ol class="scores">${partie.noms.map((n, i) => `<li><span>${h(n)}</span><b>${partie.scores[i]}</b></li>`).join("")}</ol>
     <button class="gros" data-a="suivante">Manche suivante</button>`, { quitter, suivante: () => commencer(partie.manche + 1) });

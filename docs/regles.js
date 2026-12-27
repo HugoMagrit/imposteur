@@ -65,6 +65,9 @@ export function points({ nb, imposteur, demasque, devine }) {
 
 /* ---------- Duel ---------- */
 
+// Comparaison tolérante des noms : majuscules, accents, ponctuation.
+export const simple = (nom) => nom.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+
 // Les personnages de chaque animé, une fois chacun (les paires « Entre animés » n'ajoutent personne).
 export function equipes(donnees) {
   const l = new Map();

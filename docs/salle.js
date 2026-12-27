@@ -1,9 +1,9 @@
 // Jeu en ligne : la salle est tenue par le serveur, l'écran la relit régulièrement.
-import donnees from "./donnees.js";
-import { tirables, melanger } from "./regles.js";
-import { URL_API, CLE } from "./config.js";
-import { app, h, lire, garder, afficher, TEXTES, REGLES, fiche, image, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages, EQUIPES } from "./commun.js";
-import { savoir, grille, barreActions, autreNom, boutonsReponse, devoiles, montrerChoix } from "./duel.js";
+import donnees from "./donnees.js?v=81a46f5d";
+import { tirables, melanger } from "./regles.js?v=81a46f5d";
+import { URL_API, CLE } from "./config.js?v=81a46f5d";
+import { app, h, lire, garder, afficher, TEXTES, REGLES, fiche, image, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages, EQUIPES } from "./commun.js?v=81a46f5d";
+import { REGLE_DUEL, de, bandeau, savoir, annonce, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquer, montrerChoix, devoiles } from "./duel.js?v=81a46f5d";
 
 const MESSAGES = {
   SALLE_INCONNUE: "Cette salle n'existe pas ou a été fermée. Vérifie le code.",
@@ -15,9 +15,9 @@ const MESSAGES = {
   MOT_INTERDIT: "Tu ne peux pas écrire le nom qui est sur ta carte.",
   TROIS_JOUEURS: "Il faut au moins trois joueurs connectés.",
   DEUX_JOUEURS: "Le duel se joue à deux : il faut exactement deux joueurs connectés.",
-  EGALITE: "C'est ton propre personnage : réponds « À égalité ».",
   PAS_HOTE: "Seul l'hôte de la salle peut faire ça.",
   PAS_TON_TOUR: "Ce n'est pas ton tour.",
+  BASE_ANCIENNE: "La base en ligne n'est pas à jour : il faut relancer serveur/salles.sql dans Supabase.",
   RESEAU: "Le serveur ne répond pas. Vérifie ta connexion, puis réessaie.",
 };
 
@@ -31,6 +31,7 @@ async function appeler(nom, args) {
   const texte = await rep.text();
   let corps = null;
   try { corps = texte ? JSON.parse(texte) : null; } catch { /* page d'erreur */ }
+  if (corps?.code === "PGRST202") throw new Error("BASE_ANCIENNE"); // fonction inconnue du serveur
   if (!rep.ok) throw new Error(MESSAGES[corps?.message] ? corps.message : rep.status >= 500 || !corps ? "RESEAU" : "REFUSE");
   return corps;
 }
@@ -125,7 +126,13 @@ async function faire(nom, args = {}, bouton) {
   if (bouton) bouton.disabled = true;
   erreur = "";
   try { await appeler(nom, { p_code: S.code, p_jeton: S.jeton, ...args }); }
-  catch (err) { erreur = expliquer(err); if (bouton) bouton.disabled = false; dessiner(); return false; }
+  catch (err) {
+    erreur = expliquer(err);
+    if (bouton) bouton.disabled = false;
+    dessiner();
+    app.querySelector("[role=alert]")?.scrollIntoView({ block: "center" });
+    return false;
+  }
   await relire();
   return true;
 }
@@ -162,10 +169,10 @@ const attente = (texte, passer) => `<p class="note" role="status">${texte}</p>${
 function reglagesHote(ouvert) {
   if (!hote()) {
     const exclus = v.reglages.animes;
-    return `<section><h2>Réglages</h2><p>Mode ${TEXTES[v.mode].titre}${v.mode === "duel" ? ", à deux. Vos personnages viennent du même animé : trouve celui de l'autre en comparant leur force" : `, ${v.tours} tour${v.tours > 1 ? "s" : ""}. ${REGLES[v.mode].find(([r]) => r === v.regle)[1].replace(/^Il/, "L'imposteur")}`}.</p>
+    return `<section><h2>Réglages</h2><p>Mode ${TEXTES[v.mode].titre}${v.mode === "duel" ? `, à deux. ${REGLE_DUEL}` : `, ${v.tours} tour${v.tours > 1 ? "s" : ""}. ${REGLES[v.mode].find(([r]) => r === v.regle)[1].replace(/^Il/, "L'imposteur")}.`}</p>
       ${exclus?.length ? `<p>Animés : ${exclus.map(h).join(", ")}.</p>` : ""}</section>`;
   }
-  const corps = `<section><h2>Mode</h2><div class="choix deux">${["personnage", "lieu", "duel"].map((m) => `<label><input type="radio" name="mode" data-c="mode" value="${m}" ${R.mode === m ? "checked" : ""}><span>${TEXTES[m].titre}</span></label>`).join("")}</div></section>
+  const corps = `<section><h2>Mode</h2><div class="choix deux">${["personnage", "lieu", "duel"].map((m) => `<label><input type="radio" name="mode" data-c="mode" value="${m}" ${R.mode === m ? "checked" : ""}><span>${TEXTES[m].titre}</span></label>`).join("")}</div>${R.mode === "duel" ? `<p>${REGLE_DUEL}</p>` : ""}</section>
     ${choixAnimes(R)}${choixRegle(R)}
     ${R.mode === "duel" ? "" : `<section><h2>${R.mode === "lieu" ? "Questions" : "Mots"} par joueur</h2><div class="choix">${[1, 2, 3, 4].map((n) => `<label><input type="radio" name="tours" data-c="tours" value="${n}" ${R.tours === n ? "checked" : ""}><span>${n}</span></label>`).join("")}</div></section>`}`;
   return ouvert ? corps : `<details id="reglages"><summary>Changer les réglages</summary>${corps}</details>`;
@@ -194,7 +201,7 @@ function dessiner() {
   document.title = aMoi ? "À toi ! L'imposteur" : "L'imposteur";
   const cleEcran = [v.phase, v.manche, v.rang, hote()].join();
   const garde = cleEcran === ecran;
-  if (!garde) { cible = null; if (v.phase === "tour") idees = melanger(donnees.questions, Math.random); }
+  if (!garde) { cible = duel.choix = null; if (v.phase === "tour") idees = melanger(donnees.questions, Math.random); }
   ecran = cleEcran;
 
   let corps = "";
@@ -266,6 +273,7 @@ function dessiner() {
     g.accepter = (_, b) => faire("accepter", {}, b);
   }
   afficher(entete() + corps, g, garde);
+  if (v.mode_manche === "duel") marquer(duel.choix, duel.barres);
   const fil = app.querySelector("#fil");
   if (fil) fil.scrollTop = fil.scrollHeight;
 }
@@ -276,48 +284,52 @@ function ecranDuel(joueur, g) {
     const memo = lire("barres", null);
     duel = { manche: cleManche, choix: null, barres: new Set(memo?.manche === cleManche ? memo.liste : []) };
   }
-  const autre = v.ordre.find((i) => i !== v.moi);
-  const sur = (id) => v.dits.filter((d) => d.de !== id); // ce qui a été dit du personnage de id
   if (v.phase === "fin") {
+    const perdant = v.ordre.find((i) => i !== v.gagnant);
+    const trouve = v.gagnant === v.moi ? `Tu as trouvé le personnage ${de(nom(perdant))}` : `${nom(v.gagnant)} a trouvé ${perdant === v.moi ? "ton personnage" : `le personnage ${de(nom(perdant))}`}`;
     return `<h1>${v.gagnant === v.moi ? "Tu as gagné" : `${nom(v.gagnant)} a gagné`}</h1>
-      <p class="verdict">${v.abandon ? (v.dedans && v.gagnant !== v.moi ? "Tu as abandonné." : `${nom(v.ordre.find((i) => i !== v.gagnant))} a abandonné.`) : "Le personnage a été trouvé."}</p>
+      <p class="verdict">${v.abandon ? (perdant === v.moi ? "Tu as abandonné" : `${nom(perdant)} a abandonné`) : trouve}.</p>
       ${devoiles(v.ordre.map((i) => [`${nom(i)} avait`, v.caches[i]]))}
       <section><h2>Scores</h2>${listeJoueurs(true)}</section>${lancement()}${hote() ? reglagesHote(false) : ""}${discussion()}`;
   }
-  const savoirs = (ids) => ids.map((i) => savoir(i === v.moi ? "Ce que l'autre sait de toi" : `Le personnage de ${nom(i)}`, sur(i))).join("");
-  const question = v.phase === "duel_reponse" ? v.question.nom : "";
-  if (!v.dedans) return `<h1>${question ? `Plus fort que ${h(question)} ?` : `Au tour de ${nom(joueur)}`}</h1>${maCarte()}${attente(`Duel sur ${h(v.anime)}.`, "Passer ce tour")}${savoirs(v.ordre)}${discussion()}`;
 
-  const mien = `<div class="macarte" aria-label="Ton personnage">${fiche(v.mien)}</div>`;
-  const abandon = `<button class="lien" data-a="abandonner">Abandonner la manche</button>`;
-  g.abandonner = (_, b) => { if (confirm("Abandonner la manche ? L'autre joueur marque un point.")) faire("duel_abandonner", {}, b); };
-  g.rep = (r, b) => faire("duel_repondre", { p_rep: r }, b);
-  if (question && joueur === v.moi) {
-    const compare = v.persos.find((p) => p[0] === question);
-    const pareil = question === v.mien[0];
-    return `<h1>${nom(autre)} te demande</h1><p class="question">Ton personnage est-il plus fort que ${h(question)} ?</p>
-      ${pareil ? `<p class="note">C'est ton propre personnage : la réponse est « À égalité ».</p>` : ""}${boutonsReponse(pareil)}
-      <div class="face">${mien}${compare ? `<div class="macarte autre">${fiche(compare)}</div>` : ""}</div>${savoirs([v.moi, autre])}${abandon}${discussion()}`;
-  }
-  const monTour = !question && joueur === v.moi;
-  const dernier = v.dits.at(-1);
-  const info = dernier?.rep === "rate" ? `${dernier.de === v.moi ? "Raté : ce n'est pas" : `${nom(dernier.de)} a tenté`} ${h(dernier.nom)}${dernier.de === v.moi ? "." : " : raté."}` : "";
+  const autre = v.ordre.find((i) => i !== v.moi);
+  const duo = v.dedans ? [v.moi, autre] : v.ordre;
+  const sur = (id) => v.dits.filter((d) => d.de !== id); // réponses sur le personnage de id
+  const question = v.phase === "duel_reponse" ? v.question.nom : "";
+  const monTour = joueur === v.moi;
+  const haut = bandeau(duo.map(nom), duo.indexOf(joueur), !!question, duo.indexOf(v.moi));
+  const absent = monTour || v.joueurs.find((j) => j.id === joueur)?.la ? "" : attente(`${nom(joueur)} a perdu la connexion.`, "Passer son tour");
+  if (!v.dedans) return `${haut}<h1>${question ? `${nom(v.question.de)} a choisi ${h(question)}` : `${nom(joueur)} choisit un personnage`}</h1>${absent}${maCarte()}
+    ${v.ordre.map((i) => savoir(`Le personnage ${de(nom(i))} est`, sur(i))).join("")}${discussion()}`;
+
+  const [monNom, anime, monImage] = v.mien;
+  const mien = `<div class="macarte neutre petite">${fiche([monNom, `Ton personnage (${anime})`, monImage])}</div>`;
+  const sien = savoir(`Le personnage ${de(nom(autre))} est`, sur(autre));
+  const bas = `${savoir(`${nom(autre)} sait que le tien est`, sur(v.moi))}<button class="lien" data-a="abandonner">Abandonner la manche</button>${discussion()}`;
+  const faits = new Set(sur(autre).map((d) => d.nom));
+  const marque = () => marquer(duel.choix, duel.barres);
+  const proposer = (p_nom, b) => faire("duel_choisir", { p_nom }, b);
   Object.assign(g, {
-    choisir: (n) => { duel.choix = duel.choix === n ? null : n; dessiner(); montrerChoix(); },
-    barrer: () => {
-      duel.barres.has(duel.choix) ? duel.barres.delete(duel.choix) : duel.barres.add(duel.choix);
+    abandonner: (_, b) => { if (confirm("Abandonner la manche ? L'autre joueur marque un point.")) faire("duel_abandonner", {}, b); },
+    rep: (p_rep, b) => faire("duel_repondre", { p_rep }, b),
+    choisir: (n) => { duel.choix = duel.choix === n ? null : n; marque(); montrerChoix(); },
+    barrer: (n) => {
+      duel.barres.delete(n) || duel.barres.add(n);
       garder("barres", { manche: cleManche, liste: [...duel.barres] });
-      duel.choix = null; dessiner();
+      duel.choix = null; marque();
     },
-    demander: async (_, b) => { if (await faire("duel_demander", { p_nom: duel.choix }, b)) duel.choix = null; },
-    demanderAutre: () => faire("duel_demander", { p_nom: app.querySelector("#autre-nom").value }, app.querySelector("[data-a=demanderAutre]")),
-    deviner: async (_, b) => { if (await faire("duel_deviner", { p_nom: duel.choix }, b)) duel.choix = null; },
+    proposer: (_, b) => proposer(duel.choix, b),
+    proposerAutre: () => proposer(nomSaisi(v.persos), app.querySelector("[data-a=proposerAutre]")),
   });
-  return `<h1>${monTour ? `Trouve le personnage de ${nom(autre)}` : question ? `${nom(autre)} réfléchit` : `Au tour de ${nom(autre)}`}</h1>
-    ${info ? `<p class="note" role="status">${info}</p>` : ""}
-    ${monTour ? `<p>Animé : <strong>${h(v.anime)}</strong>. Pose une question, ou annonce un nom si tu es sûr de toi.</p>`
-      : attente(question ? `Ta question : plus fort que ${h(question)} ?` : `${nom(autre)} cherche ton personnage.`, "Passer ce tour")}
-    ${mien}${savoirs([autre])}${grille(v.persos, duel.choix, duel.barres)}${monTour ? autreNom : ""}${savoirs([v.moi])}${abandon}${discussion()}${barreActions(duel.choix, duel.barres, monTour)}`;
+  if (monTour && question) return `${haut}<h1>${nom(autre)} a choisi ${h(question)}</h1>
+    <div class="face"><div class="macarte">${fiche([monNom, "Ton personnage", monImage])}</div>${proposee(v.persos, question)}</div>${barreReponse(question)}${bas}`;
+  // Les explications disparaissent dès qu'une réponse a été donnée.
+  if (monTour) return `${haut}<h1>Choisis un personnage</h1>${sien ? "" : `<p>${nom(autre)} dira si le sien est plus fort ou moins fort. Si c'est justement le sien, tu gagnes.</p>`}
+    ${mien}${sien}${grille(v.persos, "choisir", faits)}${autreNom}${bas}${barreChoix}`;
+  return `${haut}${question ? `<h1>Tu as choisi ${h(question)}</h1><p>${nom(autre)} doit dire si le sien est plus fort ou moins fort.</p>`
+    : `<h1>${nom(autre)} choisit un personnage</h1>${annonce(nom(autre), sur(autre).at(-1))}${sur(v.moi).length ? "" : "<p>Ensuite, tu diras si le tien est plus fort ou moins fort.</p>"}`}
+    ${absent}${mien}${sien}<section><h2>En attendant, barre ceux que tu élimines</h2>${grille(v.persos, "barrer", faits)}</section>${bas}`;
 }
 
 function gestesHote() {
