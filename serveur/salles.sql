@@ -14,7 +14,7 @@ create table if not exists imposteur.salles (
   reglages  jsonb not null default '{}',   -- animés cochés, pour les réafficher
   paquet    jsonb not null default '[]',   -- pioche envoyée au lancement de la partie
   sorties   int[] not null default '{}',   -- numéros déjà tirés
-  phase     text not null default 'salon', -- salon, tour, reponse, vote, chance, fin
+  phase     text not null default 'salon', -- salon, tour, reponse, vote, chance, duel, duel_reponse, fin
   m         jsonb not null default '{}',   -- manche en cours
   manche    int  not null default 0,
   info      text not null default '',
@@ -166,10 +166,15 @@ begin
                 from imposteur.joueurs where salle = s.code),
     'messages', (select coalesce(jsonb_agg(jsonb_build_object('nom', nom, 'texte', texte) order by id), '[]')
                  from (select * from imposteur.messages where salle = s.code order by id desc limit 40) t));
-  if s.phase <> 'salon' then
+  if s.m->>'mode' = 'duel' then
+    fini := s.phase = 'fin'; dedans := s.m->'ordre' @> to_jsonb(j.id);
+    r := r || jsonb_build_object('mode_manche', 'duel', 'ordre', s.m->'ordre', 'rang', s.m->'rang', 'dits', s.m->'dits', 'question', s.m->'question',
+      'dedans', dedans, 'anime', s.m->'anime', 'persos', s.m->'persos', 'mien', s.m->'caches'->(j.id::text));
+    if fini then r := r || jsonb_build_object('caches', s.m->'caches', 'gagnant', s.m->'gagnant', 'abandon', s.m->'abandon'); end if;
+  elsif s.phase <> 'salon' then
     imp := (s.m->>'imposteur')::bigint; dedans := s.m->'ordre' @> to_jsonb(j.id);
     fini := s.phase = 'fin'; ouvert := s.phase in ('chance', 'fin');
-    r := r || jsonb_build_object('ordre', s.m->'ordre', 'rang', s.m->'rang', 'dits', s.m->'dits', 'question', s.m->'question', 'dedans', dedans,
+    r := r || jsonb_build_object('mode_manche', s.m->'mode', 'ordre', s.m->'ordre', 'rang', s.m->'rang', 'dits', s.m->'dits', 'question', s.m->'question', 'dedans', dedans,
       'carte', case when not dedans then null
                     when j.id = imp then jsonb_build_object('mot', s.m->'autre', 'averti', s.regle <> 'ignore' or ouvert)
                     else jsonb_build_object('mot', s.m->'commun', 'averti', false) end,
@@ -190,7 +195,7 @@ declare e record; s imposteur.salles; j imposteur.joueurs;
 begin
   e := imposteur.entrer(p_code, p_jeton); s := e.s; j := e.j;
   if j.id <> imposteur.hote(s.code) then raise exception 'PAS_HOTE'; end if;
-  if s.phase not in ('salon', 'fin') or p_mode not in ('personnage', 'lieu') or p_regle not in ('ignore', 'sait', 'sans')
+  if s.phase not in ('salon', 'fin') or p_mode not in ('personnage', 'lieu', 'duel') or p_regle not in ('ignore', 'sait', 'sans')
      or p_tours not between 1 and 5 or length(p_reglages::text) > 3000 then raise exception 'REFUSE'; end if;
   update imposteur.salles set mode = p_mode, regle = p_regle, tours = p_tours, reglages = p_reglages, maj = now() where code = s.code;
 end $$;
@@ -202,7 +207,7 @@ declare e record; s imposteur.salles; j imposteur.joueurs; n int; i int; ids big
 begin
   e := imposteur.entrer(p_code, p_jeton); s := e.s; j := e.j;
   if j.id <> imposteur.hote(s.code) then raise exception 'PAS_HOTE'; end if;
-  if s.phase not in ('salon', 'fin') then raise exception 'REFUSE'; end if;
+  if s.phase not in ('salon', 'fin') or s.mode = 'duel' then raise exception 'REFUSE'; end if;
   if jsonb_typeof(p_paquet) <> 'array' or length(p_paquet::text) > 200000 then raise exception 'PAQUET'; end if;
   n := jsonb_array_length(p_paquet);
   if n = 0 then raise exception 'PAQUET'; end if;
@@ -223,7 +228,7 @@ begin
   if s.mode = 'personnage' and random() < 0.5 then x := p->'b'; y := p->'a'; end if;
   delete from imposteur.messages where salle = s.code;
   update imposteur.salles set phase = 'tour', manche = s.manche + 1, paquet = p_paquet, sorties = dejas || i, info = '', maj = now(),
-    m = jsonb_build_object('ordre', to_jsonb(ids), 'rang', 0, 'dits', '[]'::jsonb, 'votes', '{}'::jsonb, 'imposteur', imp,
+    m = jsonb_build_object('mode', s.mode, 'ordre', to_jsonb(ids), 'rang', 0, 'dits', '[]'::jsonb, 'votes', '{}'::jsonb, 'imposteur', imp,
       'commun', x, 'autre', case when s.regle = 'sans' then 'null'::jsonb else y end, 'c', p->'c')
   where code = s.code;
 end $$;
@@ -324,6 +329,8 @@ begin
   if s.phase in ('tour', 'reponse') then perform imposteur.avancer(s.code);
   elsif s.phase = 'vote' then perform imposteur.depouiller(s.code);
   elsif s.phase = 'chance' then perform imposteur.conclure(s.code, true, false);
+  elsif s.phase in ('duel', 'duel_reponse') then
+    update imposteur.salles set phase = 'duel', maj = now(), m = (s.m - 'question') || jsonb_build_object('rang', p_rang + 1) where code = s.code;
   end if;
 end $$;
 
@@ -346,6 +353,94 @@ begin
       info = k.nom || case when s.phase = 'fin' then ' a quitté la salle.' else ' a quitté la salle : manche annulée.' end where code = s.code;
   else perform imposteur.touche(s.code);
   end if;
+end $$;
+
+/* ---------- Duel : deux joueurs, un personnage caché chacun, tous deux du même animé ---------- */
+
+-- p_paquet : [{"g": animé, "p": [[nom, animé, image], ...]}, ...]
+create or replace function public.imposteur_duel_lancer(p_code text, p_jeton uuid, p_paquet jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+declare e record; s imposteur.salles; j imposteur.joueurs; n int; i int; ids bigint[]; dejas int[]; persos jsonb; x jsonb; y jsonb;
+begin
+  e := imposteur.entrer(p_code, p_jeton); s := e.s; j := e.j;
+  if j.id <> imposteur.hote(s.code) then raise exception 'PAS_HOTE'; end if;
+  if s.phase not in ('salon', 'fin') or s.mode <> 'duel' then raise exception 'REFUSE'; end if;
+  if jsonb_typeof(p_paquet) <> 'array' or length(p_paquet::text) > 200000 then raise exception 'PAQUET'; end if;
+  n := jsonb_array_length(p_paquet);
+  if n = 0 then raise exception 'PAQUET'; end if;
+  select array_agg(id order by id) into ids from imposteur.joueurs where salle = s.code and vu > now() - interval '40 seconds';
+  if coalesce(array_length(ids, 1), 0) <> 2 then raise exception 'DEUX_JOUEURS'; end if;
+  -- Un joueur sur deux commence.
+  if s.manche % 2 = 1 then ids := array[ids[2], ids[1]]; end if;
+
+  dejas := case when s.paquet = p_paquet then s.sorties else '{}' end;
+  select g into i from generate_series(0, n - 1) g where g <> all(dejas) order by random() limit 1;
+  if i is null then
+    dejas := '{}'; i := floor(random() * n)::int;
+  end if;
+  persos := p_paquet->i->'p';
+  if jsonb_typeof(persos) is distinct from 'array' or jsonb_array_length(persos) < 4 then raise exception 'PAQUET'; end if;
+  select value into x from jsonb_array_elements(persos) order by random() limit 1;
+  select value into y from jsonb_array_elements(persos) where value->>0 <> x->>0 order by random() limit 1;
+  if x->>0 is null or y->>0 is null then raise exception 'PAQUET'; end if;
+  delete from imposteur.messages where salle = s.code;
+  update imposteur.salles set phase = 'duel', manche = s.manche + 1, paquet = p_paquet, sorties = dejas || i, info = '', maj = now(),
+    m = jsonb_build_object('mode', 'duel', 'ordre', to_jsonb(ids), 'rang', 0, 'dits', '[]'::jsonb, 'anime', p_paquet->i->'g', 'persos', persos,
+      'caches', jsonb_build_object(ids[1]::text, x, ids[2]::text, y))
+  where code = s.code;
+end $$;
+
+-- « Ton personnage est-il plus fort que … ? » Le nom peut être hors de la liste.
+create or replace function public.imposteur_duel_demander(p_code text, p_jeton uuid, p_nom text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare e record; s imposteur.salles; j imposteur.joueurs; t text := imposteur.propre(p_nom, 40);
+begin
+  e := imposteur.entrer(p_code, p_jeton); s := e.s; j := e.j;
+  if s.phase <> 'duel' or (s.m->'ordre'->>((s.m->>'rang')::int % 2))::bigint <> j.id then raise exception 'PAS_TON_TOUR'; end if;
+  if imposteur.simple(t) = '' then raise exception 'TEXTE_VIDE'; end if;
+  update imposteur.salles set phase = 'duel_reponse', maj = now(), m = s.m || jsonb_build_object('question', jsonb_build_object('de', j.id, 'nom', t)) where code = s.code;
+end $$;
+
+create or replace function public.imposteur_duel_repondre(p_code text, p_jeton uuid, p_rep text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare e record; s imposteur.salles; j imposteur.joueurs;
+begin
+  e := imposteur.entrer(p_code, p_jeton); s := e.s; j := e.j;
+  if s.phase <> 'duel_reponse' or not s.m->'ordre' @> to_jsonb(j.id) or (s.m->'question'->>'de')::bigint = j.id
+     or p_rep is null or p_rep not in ('plus', 'moins', 'egal') then raise exception 'REFUSE'; end if;
+  -- Comparé à lui-même, un personnage est à égalité : pas de fausse piste.
+  if p_rep <> 'egal' and imposteur.simple(s.m->'question'->>'nom') = imposteur.simple(s.m->'caches'->(j.id::text)->>0) then raise exception 'EGALITE'; end if;
+  update imposteur.salles set phase = 'duel', maj = now(),
+    m = (s.m - 'question') || jsonb_build_object('rang', (s.m->>'rang')::int + 1, 'dits', (s.m->'dits') || ((s.m->'question') || jsonb_build_object('rep', p_rep)))
+  where code = s.code;
+end $$;
+
+-- Annoncer un nom à la place d'une question : trouvé, la manche est gagnée ; raté, le tour passe.
+create or replace function public.imposteur_duel_deviner(p_code text, p_jeton uuid, p_nom text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare e record; s imposteur.salles; j imposteur.joueurs; autre text; trouve boolean;
+begin
+  e := imposteur.entrer(p_code, p_jeton); s := e.s; j := e.j;
+  if s.phase <> 'duel' or (s.m->'ordre'->>((s.m->>'rang')::int % 2))::bigint <> j.id then raise exception 'PAS_TON_TOUR'; end if;
+  if not exists (select 1 from jsonb_array_elements(s.m->'persos') where value->>0 = p_nom) then raise exception 'REFUSE'; end if;
+  autre := s.m->'ordre'->>(((s.m->>'rang')::int + 1) % 2);
+  trouve := s.m->'caches'->autre->>0 = p_nom;
+  if trouve then update imposteur.joueurs set score = score + 1 where id = j.id; end if;
+  update imposteur.salles set phase = case when trouve then 'fin' else 'duel' end, maj = now(),
+    m = s.m || jsonb_build_object('rang', (s.m->>'rang')::int + 1, 'dits', (s.m->'dits') || jsonb_build_object('de', j.id, 'nom', p_nom, 'rep', case when trouve then 'trouve' else 'rate' end))
+      || case when trouve then jsonb_build_object('gagnant', j.id) else '{}'::jsonb end
+  where code = s.code;
+end $$;
+
+create or replace function public.imposteur_duel_abandonner(p_code text, p_jeton uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare e record; s imposteur.salles; j imposteur.joueurs; g bigint;
+begin
+  e := imposteur.entrer(p_code, p_jeton); s := e.s; j := e.j;
+  if s.phase not in ('duel', 'duel_reponse') or not s.m->'ordre' @> to_jsonb(j.id) then raise exception 'REFUSE'; end if;
+  select value::bigint into g from jsonb_array_elements_text(s.m->'ordre') where value::bigint <> j.id;
+  update imposteur.joueurs set score = score + 1 where id = g;
+  update imposteur.salles set phase = 'fin', maj = now(), m = (s.m - 'question') || jsonb_build_object('gagnant', g, 'abandon', true) where code = s.code;
 end $$;
 
 /* ---------- Droits ---------- */

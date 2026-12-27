@@ -1,6 +1,7 @@
 import donnees from "./donnees.js";
-import { hasard, melanger, tirables, cle, distribuer, points } from "./regles.js";
-import { app, h, lire, garder, afficher, TEXTES, fiche, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages } from "./commun.js";
+import { hasard, melanger, tirables, cle, distribuer, distribuerDuel, points } from "./regles.js";
+import { app, h, lire, garder, afficher, TEXTES, fiche, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages, EQUIPES } from "./commun.js";
+import { savoir, grille, barreActions, autreNom, boutonsReponse, devoiles, montrerChoix } from "./duel.js";
 import { creer, rejoindre, reprendre } from "./salle.js";
 
 const graineNeuve = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (o) => o.toString(36)).join("");
@@ -30,13 +31,14 @@ function choisirMode() {
     <div class="cases">
       <button class="case" data-a="mode" data-v="personnage"><strong>Personnage</strong><span>Tout le monde a le même, sauf un. Dites un mot chacun, trouvez l'intrus.</span></button>
       <button class="case" data-a="mode" data-v="lieu"><strong>Lieu</strong><span>L'imposteur ne sait pas où vous êtes. Posez-vous des questions pour le coincer.</span></button>
+      <button class="case" data-a="mode" data-v="duel"><strong>Duel</strong><span>À deux. Vos personnages viennent du même animé : trouve celui de l'autre en comparant leur force.</span></button>
     </div>`, { retour: () => accueil(), mode: preparer });
 }
 
 /* ---------- Préparation ---------- */
 
 function preparer(mode) {
-  reglages = { ...reglagesDe(mode), noms: lire("noms", ["", "", ""]) };
+  reglages = { ...reglagesDe(mode), noms: mode === "duel" ? lire("noms.duel", ["", ""]) : lire("noms", ["", "", ""]) };
   ecranPreparation();
 }
 
@@ -50,7 +52,7 @@ function ecranPreparation() {
     <section><h2>Joueurs</h2>
       <ol class="joueurs">${R.noms.map((n, i) => `<li><input data-i="nom" data-v="${i}" value="${h(n)}" maxlength="16" placeholder="Joueur ${i + 1}" aria-label="Nom du joueur ${i + 1}" autocomplete="off">
         ${R.noms.length > 3 ? `<button class="lien" data-a="retirer" data-v="${i}" aria-label="Retirer le joueur ${i + 1}">Retirer</button>` : ""}</li>`).join("")}</ol>
-      ${R.noms.length < 8 ? `<button class="lien" data-a="ajouter">Ajouter un joueur</button>` : ""}
+      ${R.mode !== "duel" && R.noms.length < 8 ? `<button class="lien" data-a="ajouter">Ajouter un joueur</button>` : ""}
     </section>
     ${choixAnimes(R)}${choixRegle(R)}
     <button class="gros" data-a="lancer">Commencer</button>`, {
@@ -66,7 +68,7 @@ function ecranPreparation() {
 
 function lancer() {
   const R = reglages;
-  garder("noms", R.noms);
+  garder(R.mode === "duel" ? "noms.duel" : "noms", R.noms);
   garderReglages(R);
   const pris = new Set();
   const noms = R.noms.map((n, i) => {
@@ -93,6 +95,11 @@ function paquet() {
 
 function commencer(manche) {
   partie.manche = manche;
+  if (partie.mode === "duel") {
+    const d = distribuerDuel({ equipes: EQUIPES, animes: partie.animes, graine: partie.graine, manche });
+    e = { ...d, cartes: d.caches.map((mot) => ({ mot, averti: false })), tour: d.premier, dits: [[], []], barres: [new Set(), new Set()], choix: null, question: null, info: "" };
+    return passer(0);
+  }
   e = { ...distribuer({ paquet: paquet(), graine: partie.graine, manche, nb: partie.noms.length, mode: partie.mode, regle: partie.regle }),
     tour: 0, dits: partie.noms.map(() => []), idees: melanger(donnees.questions, hasard(partie.graine + "q" + manche)), idee: 0 };
   garder("vues", [...lire("vues", []).filter((k) => k !== cle(e.paire)), cle(e.paire)].slice(-150));
@@ -147,6 +154,48 @@ function revoir(i) {
   brancherCarte();
 }
 
+/* ---------- Duel sur un seul téléphone ---------- */
+
+function tableDuel(garde = false) {
+  const qui = e.tour % 2, autre = 1 - qui;
+  const [moi, lui] = [qui, autre].map((i) => h(partie.noms[i]));
+  const barres = e.barres[qui];
+  const redessiner = () => tableDuel(true);
+  const noter = (nom, rep) => { e.dits[autre].push({ nom, rep }); e.tour++; e.choix = e.question = null; };
+  const demander = (nom) => { if (nom) { e.question = nom; e.info = ""; tableDuel(); } };
+  const communs = { quitter, revoir: (i) => revoir(+i) };
+  if (e.question) {
+    return afficher(`${entete()}<h1>${lui}, réponds</h1><p class="question">Ton personnage est-il plus fort que ${h(e.question)} ?</p>${boutonsReponse(false)}
+      <p class="note">Si c'est ton propre personnage, réponds « À égalité ».</p><button class="lien" data-a="annuler">Changer de question</button>`,
+    { ...communs, rep: (r) => { noter(e.question, r); tableDuel(); }, annuler: () => { e.question = null; tableDuel(); } });
+  }
+  afficher(`${entete()}<h1>${moi}, trouve le personnage de ${lui}</h1>${e.info ? `<p class="note" role="status">${h(e.info)}</p>` : ""}
+    <p>Animé : <strong>${h(e.anime)}</strong>. Pose une question, ou annonce un nom si tu es sûr de toi.</p>
+    ${savoir(`Le personnage de ${lui}`, e.dits[autre])}${grille(e.persos, e.choix, barres)}${autreNom}
+    <p class="outils">${[qui, autre].map((i) => `<button class="lien" data-a="revoir" data-v="${i}">Carte de ${h(partie.noms[i])}</button>`).join("")}</p>
+    ${barreActions(e.choix, barres, true)}`, {
+    ...communs,
+    choisir: (n) => { e.choix = e.choix === n ? null : n; redessiner(); montrerChoix(); },
+    barrer: () => { barres.has(e.choix) ? barres.delete(e.choix) : barres.add(e.choix); e.choix = null; redessiner(); },
+    demander: () => demander(e.choix),
+    demanderAutre: () => demander(app.querySelector("#autre-nom").value.trim()),
+    deviner: () => {
+      const nom = e.choix;
+      if (nom === e.caches[autre][0]) { partie.scores[qui]++; return finDuel(qui); }
+      noter(nom, "rate");
+      e.info = `Raté : ce n'était pas ${nom}. Le tour passe.`;
+      tableDuel();
+    },
+  }, garde);
+}
+
+function finDuel(gagnant) {
+  afficher(`${entete()}<h1>${h(partie.noms[gagnant])} a trouvé</h1>
+    ${devoiles(partie.noms.map((n, i) => [`${h(n)} avait`, e.caches[i]]))}
+    <h2>Scores</h2><ol class="scores">${partie.noms.map((n, i) => `<li><span>${h(n)}</span><b>${partie.scores[i]}</b></li>`).join("")}</ol>
+    <button class="gros" data-a="suivante">Manche suivante</button>`, { quitter, suivante: () => commencer(partie.manche + 1) });
+}
+
 /* ---------- Manche sur un seul téléphone ---------- */
 
 function tableau() {
@@ -156,6 +205,7 @@ function tableau() {
 }
 
 function table() {
+  if (partie.mode === "duel") return tableDuel();
   const nb = partie.noms.length;
   const qui = e.ordre[e.tour % nb];
   const communs = { quitter, revoir: (i) => revoir(+i), voter: vote };

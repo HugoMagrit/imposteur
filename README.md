@@ -4,6 +4,7 @@ Jeu de l'imposteur spécial animé, à jouer entre amis : https://hugomagrit.git
 
 - `docs/` : le site (HTML, CSS et JavaScript, sans compilation)
   - `app.js` : accueil et jeu sur un seul téléphone ; `salle.js` : jeu en ligne ; `commun.js` : affichage partagé
+  - `duel.js` : éléments d'écran du mode Duel
   - `donnees.js` : personnages, lieux, questions et adresses des images, générés depuis le coffre Obsidian
 - `serveur/salles.sql` : base des salles en ligne (Supabase), à coller dans SQL Editor
 - `outils/generer.py` : lit `30-Ressources/Imposteur` dans le coffre et écrit `docs/donnees.js`

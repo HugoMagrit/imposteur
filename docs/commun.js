@@ -1,6 +1,6 @@
 // Affichage et réglages partagés par le jeu sur un téléphone et le jeu en ligne.
 import donnees from "./donnees.js";
-import { groupes, tirables } from "./regles.js";
+import { groupes, tirables, equipes } from "./regles.js";
 
 export const app = document.getElementById("app");
 export const h = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -42,7 +42,9 @@ app.addEventListener("keydown", (ev) => {
 export const TEXTES = {
   personnage: { titre: "Personnage", le: "le personnage", ton: "Ton personnage", rien: "Tu n'as aucun personnage." },
   lieu: { titre: "Lieu", le: "le lieu", ton: "Ton lieu", rien: "Tu n'as aucun lieu." },
+  duel: { titre: "Duel", le: "le personnage", ton: "Ton personnage", rien: "" },
 };
+export const EQUIPES = equipes(donnees);
 export const REGLES = {
   personnage: [
     ["ignore", "Il a un personnage proche et ne sait pas qu'il est l'imposteur"],
@@ -54,6 +56,7 @@ export const REGLES = {
     ["sait", "Il a un lieu proche et sait qu'il est l'imposteur"],
     ["ignore", "Il a un lieu proche et ne sait pas qu'il est l'imposteur"],
   ],
+  duel: [["ignore", ""]], // pas d'imposteur dans ce mode
 };
 
 export const image = (nom, anime) => donnees.images[nom + "|" + anime] ?? "";
@@ -65,22 +68,22 @@ export function fiche(mot, balise = "b") {
 addEventListener("error", (ev) => { if (ev.target.tagName === "IMG") ev.target.remove(); }, true);
 
 export function reglagesDe(mode) {
-  const tous = groupes(donnees, mode);
+  const tous = mode === "duel" ? [...EQUIPES.keys()] : groupes(donnees, mode);
   const memo = lire("reglages." + mode, {});
-  const exclus = new Set(memo.exclus ?? (mode === "lieu" ? ["Vie réelle"] : []));
+  const exclus = new Set(memo.exclus ?? ({ lieu: ["Vie réelle"], duel: ["Death Note"] }[mode] ?? []));
   return { mode, tous, regle: REGLES[mode].some(([r]) => r === memo.regle) ? memo.regle : REGLES[mode][0][0],
     tours: memo.tours ?? 2, choisis: new Set(tous.filter((a) => !exclus.has(a))) };
 }
 export const garderReglages = (R) => garder("reglages." + R.mode, { regle: R.regle, tours: R.tours, exclus: R.tous.filter((a) => !R.choisis.has(a)) });
-export const compter = (R) => tirables(donnees, R.mode, R.choisis).length;
-export const texteCompte = (R) => { const n = compter(R); return n ? `${n} ${R.mode === "lieu" ? "lieux" : "paires"} dans la pioche.` : "Coche au moins un animé pour jouer."; };
+export const compter = (R) => (R.mode === "duel" ? R.choisis.size : tirables(donnees, R.mode, R.choisis).length);
+export const texteCompte = (R) => { const n = compter(R); return n ? (R.mode === "duel" ? "Un animé est tiré au sort parmi ceux que tu as cochés." : `${n} ${R.mode === "lieu" ? "lieux" : "paires"} dans la pioche.`) : "Coche au moins un animé pour jouer."; };
 
 export const choixAnimes = (R) => `<section><h2>Animés</h2>
   <p class="outils"><button class="lien" data-a="tout">Tout cocher</button><button class="lien" data-a="rien">Tout décocher</button></p>
   <div class="choix">${R.tous.map((a) => `<label><input type="checkbox" data-c="anime" value="${h(a)}" ${R.choisis.has(a) ? "checked" : ""}><span>${h(a)}</span></label>`).join("")}</div>
   <p id="compte" role="status">${texteCompte(R)}</p></section>`;
-export const choixRegle = (R) => `<section><h2>L'imposteur</h2>
-  <div class="regles">${REGLES[R.mode].map(([v, t]) => `<label><input type="radio" name="regle" data-c="regle" value="${v}" ${R.regle === v ? "checked" : ""}><span>${t}</span></label>`).join("")}</div></section>`;
+export const choixRegle = (R) => (R.mode === "duel" ? "" : `<section><h2>L'imposteur</h2>
+  <div class="regles">${REGLES[R.mode].map(([v, t]) => `<label><input type="radio" name="regle" data-c="regle" value="${v}" ${R.regle === v ? "checked" : ""}><span>${t}</span></label>`).join("")}</div></section>`);
 // Gestes des deux blocs ci-dessus ; apres() est appelé à chaque changement.
 export const gestesReglages = (R, apres) => {
   const cocher = (tout) => { R.choisis = new Set(tout ? R.tous : []); app.querySelectorAll("[data-c=anime]").forEach((c) => (c.checked = tout)); maj(); };

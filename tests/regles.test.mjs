@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import donnees from "../docs/donnees.js";
-import { groupes, tirables, distribuer, points } from "../docs/regles.js";
+import { groupes, tirables, distribuer, points, equipes, distribuerDuel } from "../docs/regles.js";
 
 for (const mode of ["personnage", "lieu"]) for (const regle of ["ignore", "sait", "sans"]) for (const nb of [3, 5, 8])
   test(`${mode} ${regle} ${nb} joueurs : un seul imposteur, cartes cohérentes`, () => {
@@ -39,4 +39,18 @@ test("points", () => {
 
 test("chaque image pointe vers une source autorisée par la page", () => {
   for (const [nom, url] of Object.entries(donnees.images)) assert.match(url, /^https:\/\/(s4\.anilist\.co|raw\.githubusercontent\.com\/PokeAPI)\//, nom);
+});
+
+test("duel : deux personnages différents du même animé, chacun commence à son tour", () => {
+  const eq = equipes(donnees), animes = [...eq.keys()], vus = new Set();
+  assert.ok(!eq.has("Entre animés"));
+  for (const [g, l] of eq) { assert.ok(l.length >= 4, g); assert.equal(new Set(l.map((x) => x[0])).size, l.length); }
+  for (let manche = 1; manche <= 300; manche++) {
+    const d = distribuerDuel({ equipes: eq, animes, graine: "x", manche });
+    assert.notEqual(d.caches[0][0], d.caches[1][0]);
+    assert.ok(d.caches.every((c) => c[1] === d.anime && d.persos.includes(c)));
+    assert.equal(d.premier, (manche - 1) % 2);
+    vus.add(d.anime);
+  }
+  assert.equal(vus.size, animes.length);
 });

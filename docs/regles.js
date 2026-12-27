@@ -62,3 +62,23 @@ export function points({ nb, imposteur, demasque, devine }) {
   return Array.from({ length: nb }, (_, i) =>
     i === imposteur ? (!demasque ? 2 : devine ? 1 : 0) : demasque && !devine ? 1 : 0);
 }
+
+/* ---------- Duel ---------- */
+
+// Les personnages de chaque animé, une fois chacun (les paires « Entre animés » n'ajoutent personne).
+export function equipes(donnees) {
+  const l = new Map();
+  for (const p of donnees.personnage) {
+    if (p.g === "Entre animés") continue;
+    if (!l.has(p.g)) l.set(p.g, new Map());
+    for (const x of [p.a, p.b]) l.get(p.g).set(x[0], x);
+  }
+  return new Map([...l].map(([g, m]) => [g, [...m.values()].sort((x, y) => x[0].localeCompare(y[0], "fr"))]).filter(([, m]) => m.length >= 4));
+}
+
+export function distribuerDuel({ equipes, animes, graine, manche }) {
+  const anime = melanger(animes, hasard(graine))[(manche - 1) % animes.length];
+  const persos = equipes.get(anime);
+  const caches = melanger(persos, hasard(graine + ":" + manche)).slice(0, 2);
+  return { anime, persos, caches, premier: (manche - 1) % 2 };
+}
