@@ -1,6 +1,6 @@
 // Affichage et réglages partagés par le jeu sur un téléphone et le jeu en ligne.
-import donnees from "./donnees.js?v=81a46f5d";
-import { groupes, tirables, equipes } from "./regles.js?v=81a46f5d";
+import donnees from "./donnees.js?v=38e20838";
+import { groupes, tirables, equipes } from "./regles.js?v=38e20838";
 
 export const app = document.getElementById("app");
 export const h = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");

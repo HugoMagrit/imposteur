@@ -68,7 +68,7 @@ export function points({ nb, imposteur, demasque, devine }) {
 // Comparaison tolérante des noms : majuscules, accents, ponctuation.
 export const simple = (nom) => nom.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
 
-// Les personnages de chaque animé, une fois chacun (les paires « Entre animés » n'ajoutent personne).
+// Les personnages de chaque animé, une fois chacun : ceux des paires (sauf « Entre animés ») et ceux réservés au duel.
 export function equipes(donnees) {
   const l = new Map();
   for (const p of donnees.personnage) {
@@ -76,6 +76,7 @@ export function equipes(donnees) {
     if (!l.has(p.g)) l.set(p.g, new Map());
     for (const x of [p.a, p.b]) l.get(p.g).set(x[0], x);
   }
+  for (const [g, noms] of Object.entries(donnees.duel)) for (const n of noms) l.get(g)?.set(n, [n, g]);
   return new Map([...l].map(([g, m]) => [g, [...m.values()].sort((x, y) => x[0].localeCompare(y[0], "fr"))]).filter(([, m]) => m.length >= 4));
 }
 

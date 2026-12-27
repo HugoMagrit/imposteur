@@ -1,9 +1,9 @@
 // Jeu en ligne : la salle est tenue par le serveur, l'écran la relit régulièrement.
-import donnees from "./donnees.js?v=81a46f5d";
-import { tirables, melanger } from "./regles.js?v=81a46f5d";
-import { URL_API, CLE } from "./config.js?v=81a46f5d";
-import { app, h, lire, garder, afficher, TEXTES, REGLES, fiche, image, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages, EQUIPES } from "./commun.js?v=81a46f5d";
-import { REGLE_DUEL, de, bandeau, savoir, annonce, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquer, montrerChoix, devoiles } from "./duel.js?v=81a46f5d";
+import donnees from "./donnees.js?v=38e20838";
+import { tirables, melanger } from "./regles.js?v=38e20838";
+import { URL_API, CLE } from "./config.js?v=38e20838";
+import { app, h, lire, garder, afficher, TEXTES, REGLES, fiche, image, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages, EQUIPES } from "./commun.js?v=38e20838";
+import { REGLE_DUEL, de, bandeau, savoir, annonce, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquer, montrerChoix, devoiles } from "./duel.js?v=38e20838";
 
 const MESSAGES = {
   SALLE_INCONNUE: "Cette salle n'existe pas ou a été fermée. Vérifie le code.",

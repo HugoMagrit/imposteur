@@ -44,6 +44,7 @@ test("chaque image pointe vers une source autorisée par la page", () => {
 test("duel : deux personnages différents du même animé, chacun commence à son tour", () => {
   const eq = equipes(donnees), animes = [...eq.keys()], vus = new Set();
   assert.ok(!eq.has("Entre animés"));
+  for (const [g, noms] of Object.entries(donnees.duel)) assert.ok(noms.every((n) => eq.get(g).some((x) => x[0] === n)), g);
   for (const [g, l] of eq) { assert.ok(l.length >= 4, g); assert.equal(new Set(l.map((x) => x[0])).size, l.length); }
   for (let manche = 1; manche <= 300; manche++) {
     const d = distribuerDuel({ equipes: eq, animes, graine: "x", manche });

@@ -1,7 +1,7 @@
 // Mode Duel : éléments d'écran partagés par les salles et le jeu sur un téléphone.
 // Un tour : un joueur choisit un personnage, l'autre répond plus fort ou moins fort, puis on échange.
-import { h, image, fiche } from "./commun.js?v=81a46f5d";
-import { simple } from "./regles.js?v=81a46f5d";
+import { h, image, fiche } from "./commun.js?v=38e20838";
+import { simple } from "./regles.js?v=38e20838";
 
 export const REGLE_DUEL = "Vos personnages secrets viennent du même animé. Chacun son tour, on choisit un personnage et l'autre dit si le sien est plus fort ou moins fort. Le premier qui tombe sur le bon gagne.";
 

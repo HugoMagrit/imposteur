@@ -40,6 +40,17 @@ def lire_tableau(texte):
     return rangs
 
 
+def lire_duel(texte):
+    """Puces de la partie « Personnages du duel » d'une note d'animé."""
+    m = re.search(r"^## Personnages du duel[ \t]*\n(.*?)(?=^#|\Z)", texte, re.M | re.S)
+    return [n for l in m.group(1).splitlines() if re.match(r"[-*] ", l) and (n := nettoyer(l[2:]))] if m else []
+
+
+def simple(nom):
+    """Même comparaison que le jeu : sans majuscules, accents ni ponctuation."""
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFD", nom.lower()))
+
+
 def nom_et_anime(cellule, defaut):
     m = re.fullmatch(r"(.+?)\s*\(([^()]+)\)", cellule)
     return [m.group(1), m.group(2)] if m and defaut is None else [cellule, defaut or ""]
@@ -71,7 +82,7 @@ def versionner():
 def main():
     verifier_cle()
     base = trouver_base()
-    personnages, lieux, questions, vus, notes, images = [], [], [], set(), [], {}
+    personnages, lieux, questions, vus, notes, images, duel = [], [], [], set(), [], {}, {}
     for note in base.rglob("*.md"):
         texte = note.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
         if propriete(texte, "type") == "imposteur":
@@ -91,6 +102,13 @@ def main():
                     continue
                 vus.add(cle)
                 personnages.append(dict(g=nom, a=a, b=b, c=commun))
+            pris = {simple(x[0]) for p in personnages if p["g"] == nom for x in (p["a"], p["b"])}
+            for perso in lire_duel(texte):
+                if not simple(perso) or simple(perso) in pris or len(perso) > 40:
+                    print(f"  ! {nom} : personnage du duel ignoré (en double ou nom trop long) : {perso}")
+                    continue
+                pris.add(simple(perso))
+                duel.setdefault(nom, []).append(perso)
         elif mode == "images":
             for perso, anime, image in lire_tableau(texte):
                 url = re.search(r"https://[^)\s]+", image)
@@ -105,18 +123,18 @@ def main():
                 lieux.append(dict(g=anime, a=[lieu, anime], b=[proche, anime], c=""))
     if not personnages or not lieux or not questions:
         sys.exit("Il manque des personnages, des lieux ou des questions : rien n'a été modifié.")
-    noms = {f"{n}|{a}" for p in personnages for n, a in (p["a"], p["b"])}
+    noms = {f"{n}|{a}" for p in personnages for n, a in (p["a"], p["b"])} | {f"{n}|{a}" for a, l in duel.items() for n in l}
     images = {k: v for k, v in sorted(images.items()) if k in noms}
     for k in sorted(noms - images.keys()):
         print(f"  ! sans image : {k.replace('|', ' (')})")
-    donnees = dict(personnage=personnages, lieu=lieux, questions=questions, images=images)
+    donnees = dict(personnage=personnages, lieu=lieux, questions=questions, images=images, duel=duel)
     version = hashlib.sha256(json.dumps(donnees, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:6]
     donnees = dict(version=version, **donnees)
     (RACINE / "docs" / "donnees.js").write_text(
         "// Généré depuis le coffre Obsidian par outils/generer.py : ne pas modifier à la main.\nexport default "
         + json.dumps(donnees, ensure_ascii=False, separators=(",", ":")) + ";\n", encoding="utf-8", newline="\n")
     versionner()
-    print(f"{len(personnages)} paires de personnages, {len(lieux)} lieux, {len(questions)} questions, {len(images)} images (version {version})")
+    print(f"{len(personnages)} paires de personnages, {sum(map(len, duel.values()))} personnages en plus pour le duel, {len(lieux)} lieux, {len(questions)} questions, {len(images)} images (version {version})")
 
 
 main()
