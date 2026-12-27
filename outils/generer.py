@@ -1,0 +1,88 @@
+"""Lit la base du coffre Obsidian et génère docs/donnees.js.
+Usage : python outils/generer.py [dossier 30-Ressources/Imposteur]"""
+import hashlib, json, re, sys, unicodedata
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parent.parent
+
+
+def trouver_base():
+    if len(sys.argv) > 1:
+        return Path(sys.argv[1])
+    trouves = list((RACINE.parent / "Obsidian").glob("*/30-Ressources/Imposteur"))
+    if not trouves:
+        sys.exit("Base introuvable : Documents\\Claude\\Obsidian\\<coffre>\\30-Ressources\\Imposteur")
+    return trouves[0]
+
+
+def propriete(texte, cle):
+    m = re.search(rf"^{cle}:\s*(.+)$", texte.split("\n---", 1)[0], re.M)
+    return m.group(1).strip() if m else ""
+
+
+def nettoyer(cellule):
+    cellule = re.sub(r"\[\[(?:[^\]|]*\\?\|)?([^\]|]+)\]\]", r"\1", cellule)
+    return cellule.replace("**", "").strip()
+
+
+def lire_tableau(texte):
+    """Lignes de données des tableaux Markdown (l'en-tête et le séparateur sont sautés)."""
+    lignes = [l.strip() for l in texte.splitlines()]
+    rangs = []
+    for i, ligne in enumerate(lignes):
+        separateur = re.fullmatch(r"\|[|\s:\-]+", ligne)
+        avant_separateur = i + 1 < len(lignes) and re.fullmatch(r"\|[|\s:\-]+", lignes[i + 1])
+        if not ligne.startswith("|") or separateur or avant_separateur:
+            continue
+        # les | échappés (liens Obsidian avec alias) ne séparent pas les colonnes
+        cellules = [nettoyer(c) for c in re.split(r"(?<!\\)\|", ligne)[1:]]
+        rangs.append((cellules + ["", "", ""])[:3])
+    return rangs
+
+
+def nom_et_anime(cellule, defaut):
+    m = re.fullmatch(r"(.+?)\s*\(([^()]+)\)", cellule)
+    return [m.group(1), m.group(2)] if m and defaut is None else [cellule, defaut or ""]
+
+
+def main():
+    base = trouver_base()
+    personnages, lieux, questions, vus, notes = [], [], [], set(), []
+    for note in base.rglob("*.md"):
+        texte = note.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+        if propriete(texte, "type") == "imposteur":
+            ordre = propriete(texte, "ordre")
+            notes.append((int(ordre) if ordre.isdigit() else 999, unicodedata.normalize("NFC", note.stem), texte))
+    for _, nom, texte in sorted(notes):
+        mode = propriete(texte, "mode")
+        if mode == "questions":
+            questions += [nettoyer(l[2:]) for l in texte.splitlines() if l.startswith("- ") and l[2:].strip()]
+        elif mode == "personnage":
+            for a, b, commun in lire_tableau(texte):
+                defaut = None if nom == "Entre animés" else nom
+                a, b = nom_et_anime(a, defaut), nom_et_anime(b, defaut)
+                cle = frozenset((tuple(a), tuple(b)))
+                if not a[0] or not b[0] or len(cle) < 2 or cle in vus:
+                    print(f"  ! {nom} : ligne ignorée (nom manquant ou paire en double) : {a[0]} / {b[0]}")
+                    continue
+                vus.add(cle)
+                personnages.append(dict(g=nom, a=a, b=b, c=commun))
+        elif mode == "lieu":
+            for lieu, anime, proche in lire_tableau(texte):
+                if not lieu or not anime or not proche or proche == lieu or (lieu, anime) in vus:
+                    print(f"  ! {nom} : ligne ignorée (case vide ou lieu en double) : {lieu}")
+                    continue
+                vus.add((lieu, anime))
+                lieux.append(dict(g=anime, a=[lieu, anime], b=[proche, anime], c=""))
+    if not personnages or not lieux or not questions:
+        sys.exit("Il manque des personnages, des lieux ou des questions : rien n'a été modifié.")
+    donnees = dict(personnage=personnages, lieu=lieux, questions=questions)
+    version = hashlib.sha256(json.dumps(donnees, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:6]
+    donnees = dict(version=version, **donnees)
+    (RACINE / "docs" / "donnees.js").write_text(
+        "// Généré depuis le coffre Obsidian par outils/generer.py : ne pas modifier à la main.\nexport default "
+        + json.dumps(donnees, ensure_ascii=False, separators=(",", ":")) + ";\n", encoding="utf-8", newline="\n")
+    print(f"{len(personnages)} paires de personnages, {len(lieux)} lieux, {len(questions)} questions (version {version})")
+
+
+main()
