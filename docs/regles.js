@@ -1,5 +1,5 @@
-// Règles du jeu, sans affichage. Tout est calculé à partir de la graine : deux téléphones
-// qui ont la même graine et le même numéro de manche obtiennent la même distribution.
+// Règles du jeu sur un seul téléphone, sans affichage. En ligne, les mêmes règles sont appliquées
+// par le serveur (serveur/salles.sql), pour que personne ne puisse voir la carte des autres.
 
 export function hasard(texte) {
   let h = 1779033703 ^ texte.length;
@@ -61,26 +61,4 @@ export function distribuer({ paquet, graine, manche, nb, mode, regle }) {
 export function points({ nb, imposteur, demasque, devine }) {
   return Array.from({ length: nb }, (_, i) =>
     i === imposteur ? (!demasque ? 2 : devine ? 1 : 0) : demasque && !devine ? 1 : 0);
-}
-
-const b64 = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const deb64 = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
-
-export function versLien(donnees, p) {
-  const tous = groupes(donnees, p.mode);
-  return b64(JSON.stringify([donnees.version, p.mode, p.regle, p.graine, p.noms, p.animes.map((a) => tous.indexOf(a))]));
-}
-
-// Renvoie la partie, "version" si la base a changé depuis, ou null si le lien est abîmé.
-export function depuisLien(donnees, code) {
-  try {
-    const [version, mode, regle, graine, noms, ids] = JSON.parse(deb64(code));
-    if (version !== donnees.version) return "version";
-    if (!["personnage", "lieu"].includes(mode) || !["ignore", "sait", "sans"].includes(regle)) return null;
-    if (!Array.isArray(noms) || noms.length < 3 || noms.length > 8) return null;
-    const tous = groupes(donnees, mode);
-    const animes = ids.map((i) => tous[i]).filter(Boolean);
-    if (!tirables(donnees, mode, new Set(animes)).length) return null;
-    return { mode, regle, graine: String(graine), noms: noms.map((n) => String(n).slice(0, 16)), animes };
-  } catch { return null; }
 }

@@ -47,7 +47,7 @@ def nom_et_anime(cellule, defaut):
 
 def main():
     base = trouver_base()
-    personnages, lieux, questions, vus, notes = [], [], [], set(), []
+    personnages, lieux, questions, vus, notes, images = [], [], [], set(), [], {}
     for note in base.rglob("*.md"):
         texte = note.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
         if propriete(texte, "type") == "imposteur":
@@ -67,6 +67,11 @@ def main():
                     continue
                 vus.add(cle)
                 personnages.append(dict(g=nom, a=a, b=b, c=commun))
+        elif mode == "images":
+            for perso, anime, image in lire_tableau(texte):
+                url = re.search(r"https://[^)\s]+", image)
+                if url:
+                    images[f"{perso}|{anime}"] = url.group(0)
         elif mode == "lieu":
             for lieu, anime, proche in lire_tableau(texte):
                 if not lieu or not anime or not proche or proche == lieu or (lieu, anime) in vus:
@@ -76,13 +81,17 @@ def main():
                 lieux.append(dict(g=anime, a=[lieu, anime], b=[proche, anime], c=""))
     if not personnages or not lieux or not questions:
         sys.exit("Il manque des personnages, des lieux ou des questions : rien n'a été modifié.")
-    donnees = dict(personnage=personnages, lieu=lieux, questions=questions)
+    noms = {f"{n}|{a}" for p in personnages for n, a in (p["a"], p["b"])}
+    images = {k: v for k, v in sorted(images.items()) if k in noms}
+    for k in sorted(noms - images.keys()):
+        print(f"  ! sans image : {k.replace('|', ' (')})")
+    donnees = dict(personnage=personnages, lieu=lieux, questions=questions, images=images)
     version = hashlib.sha256(json.dumps(donnees, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:6]
     donnees = dict(version=version, **donnees)
     (RACINE / "docs" / "donnees.js").write_text(
         "// Généré depuis le coffre Obsidian par outils/generer.py : ne pas modifier à la main.\nexport default "
         + json.dumps(donnees, ensure_ascii=False, separators=(",", ":")) + ";\n", encoding="utf-8", newline="\n")
-    print(f"{len(personnages)} paires de personnages, {len(lieux)} lieux, {len(questions)} questions (version {version})")
+    print(f"{len(personnages)} paires de personnages, {len(lieux)} lieux, {len(questions)} questions, {len(images)} images (version {version})")
 
 
 main()

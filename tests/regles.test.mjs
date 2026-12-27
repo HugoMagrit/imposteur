@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import donnees from "../docs/donnees.js";
-import { groupes, tirables, distribuer, points, versLien, depuisLien } from "../docs/regles.js";
+import { groupes, tirables, distribuer, points } from "../docs/regles.js";
 
 for (const mode of ["personnage", "lieu"]) for (const regle of ["ignore", "sait", "sans"]) for (const nb of [3, 5, 8])
   test(`${mode} ${regle} ${nb} joueurs : un seul imposteur, cartes cohérentes`, () => {
@@ -31,18 +31,12 @@ test("un animé décoché ne sort jamais, même dans les paires entre animés", 
   assert.ok(l.every((p) => p.a[1] !== "Naruto" && p.b[1] !== "Naruto"));
 });
 
-test("deux téléphones avec le même lien ont la même distribution", () => {
-  const p = { mode: "lieu", regle: "sans", graine: "abc", noms: ["Zoé", "Léa <b>", "Noël"], animes: ["One Piece", "Naruto"] };
-  const q = depuisLien(donnees, versLien(donnees, p));
-  assert.deepEqual(q, p);
-  const d = (x) => distribuer({ paquet: tirables(donnees, x.mode, new Set(x.animes)), manche: 4, nb: 3, ...x });
-  assert.deepEqual(d(p), d(q));
-  assert.equal(depuisLien(donnees, "nimporte"), null);
-  assert.equal(depuisLien({ ...donnees, version: "autre" }, versLien(donnees, p)), "version");
-});
-
 test("points", () => {
   assert.deepEqual(points({ nb: 3, imposteur: 1, demasque: true, devine: false }), [1, 0, 1]);
   assert.deepEqual(points({ nb: 3, imposteur: 1, demasque: true, devine: true }), [0, 1, 0]);
   assert.deepEqual(points({ nb: 3, imposteur: 1, demasque: false, devine: false }), [0, 2, 0]);
+});
+
+test("chaque image pointe vers une source autorisée par la page", () => {
+  for (const [nom, url] of Object.entries(donnees.images)) assert.match(url, /^https:\/\/(s4\.anilist\.co|raw\.githubusercontent\.com\/PokeAPI)\//, nom);
 });
