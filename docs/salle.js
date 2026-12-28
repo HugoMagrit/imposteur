@@ -1,23 +1,27 @@
-// Jeu en ligne : la salle est tenue par le serveur, l'écran la relit régulièrement.
-import donnees from "./donnees.js?v=38e20838";
-import { tirables, melanger } from "./regles.js?v=38e20838";
-import { URL_API, CLE } from "./config.js?v=38e20838";
-import { app, h, lire, garder, afficher, TEXTES, REGLES, fiche, image, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages, EQUIPES } from "./commun.js?v=38e20838";
-import { REGLE_DUEL, de, bandeau, savoir, annonce, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquer, montrerChoix, devoiles } from "./duel.js?v=38e20838";
+// Jeu en ligne : la salle est tenue par le serveur (serveur/salles.sql), l'écran la relit régulièrement.
+// v.attendus : les joueurs dont le serveur attend quelque chose à cette étape.
+import donnees from "./donnees.js?v=52462989";
+import { tirables, melanger, nbEtapes, MAX_JOUEURS } from "./regles.js?v=52462989";
+import { URL_API, CLE } from "./config.js?v=52462989";
+import { app, h, lire, garder, afficher, liste, de, TEXTES, DESCRIPTIONS, REGLES, resume, fiche, image, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages,
+  carteImposteur, formulaireAvis, bilanDuo, pointsCommuns, EQUIPES } from "./commun.js?v=52462989";
+import { bandeau, savoir, annonce, decouverte, choixCible, dejaDits, ecartes, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquerGrille, montrerChoix, devoiles } from "./duel.js?v=52462989";
+
+const PROTO = 3; // à changer en même temps que dans serveur/salles.sql
 
 const MESSAGES = {
   SALLE_INCONNUE: "Cette salle n'existe pas ou a été fermée. Vérifie le code.",
   JOUEUR_INCONNU: "Tu ne fais plus partie de cette salle.",
-  SALLE_PLEINE: "Cette salle est pleine : 8 joueurs maximum.",
+  SALLE_PLEINE: `Cette salle est pleine : ${MAX_JOUEURS} joueurs maximum.`,
   TROP_DE_SALLES: "Trop de salles sont ouvertes. Réessaie plus tard.",
   NOM_VIDE: "Écris ton nom.",
   TEXTE_VIDE: "Écris quelque chose avant d'envoyer.",
   MOT_INTERDIT: "Tu ne peux pas écrire le nom qui est sur ta carte.",
-  TROIS_JOUEURS: "Il faut au moins trois joueurs connectés.",
-  DEUX_JOUEURS: "Le duel se joue à deux : il faut exactement deux joueurs connectés.",
+  DEUX_JOUEURS: "Il faut au moins deux joueurs connectés.",
   PAS_HOTE: "Seul l'hôte de la salle peut faire ça.",
   PAS_TON_TOUR: "Ce n'est pas ton tour.",
-  BASE_ANCIENNE: "La base en ligne n'est pas à jour : il faut relancer serveur/salles.sql dans Supabase.",
+  SERVEUR_ANCIEN: "Le serveur des salles n'est pas à jour. Relance salles.sql dans Supabase, puis réessaie.",
+  PAGE_ANCIENNE: "Le jeu a été mis à jour. Recharge la page pour continuer.",
   RESEAU: "Le serveur ne répond pas. Vérifie ta connexion, puis réessaie.",
 };
 
@@ -31,18 +35,19 @@ async function appeler(nom, args) {
   const texte = await rep.text();
   let corps = null;
   try { corps = texte ? JSON.parse(texte) : null; } catch { /* page d'erreur */ }
-  if (corps?.code === "PGRST202") throw new Error("BASE_ANCIENNE"); // fonction inconnue du serveur
+  if (corps?.code === "PGRST202") throw new Error("SERVEUR_ANCIEN"); // fonction inconnue du serveur
   if (!rep.ok) throw new Error(MESSAGES[corps?.message] ? corps.message : rep.status >= 500 || !corps ? "RESEAU" : "REFUSE");
   return corps;
 }
+const verifierVersion = (r) => { if (r.proto !== PROTO) throw new Error(r.proto > PROTO ? "PAGE_ANCIENNE" : "SERVEUR_ANCIEN"); return r; };
 const expliquer = (err) => MESSAGES[err.message] ?? "Action impossible : la partie a avancé entre-temps.";
 
 let S = null;       // { code, jeton }
 let v = null;       // dernier état reçu
 let R = null;       // réglages (hôte)
 let sortie = null;  // retour à l'accueil
-let duel = { manche: "", choix: null, barres: new Set() }; // choix et personnages barrés, propres à cet écran
-let minuteur = 0, lecture = 0, erreur = "", coupure = false, idees = [], cible = null, ecran = "";
+let duel = { manche: "", choix: null, cible: null, barres: {} }; // Plus fort que : choix et personnages barrés, propres à cet écran
+let minuteur = 0, lecture = 0, erreur = "", coupure = false, idees = [], cible = null, avis = null, ecran = "";
 
 /* ---------- Entrer dans une salle ---------- */
 
@@ -54,8 +59,8 @@ function formulaire({ titre, texte, code, bouton, envoi }, retour) {
     garder("nom", nom);
     b.disabled = true; alerte.textContent = "";
     try {
-      const s = await envoi(nom, app.querySelector("#code")?.value ?? "");
-      ouvrir(s);
+      const { code: c, jeton } = verifierVersion(await envoi(nom, app.querySelector("#code")?.value ?? ""));
+      ouvrir({ code: c, jeton });
     } catch (err) { alerte.textContent = expliquer(err); b.disabled = false; }
   };
   afficher(`<button class="lien" data-a="retour">Retour</button><h1>${titre}</h1><p>${texte}</p>
@@ -86,7 +91,7 @@ export function reprendre(code, retour) {
 }
 
 function ouvrir(s) {
-  S = s; v = null; R = null; erreur = ""; ecran = ""; cible = null;
+  S = s; v = null; R = null; erreur = ""; ecran = "";
   garder("salle", s);
   history.replaceState(null, "", "#" + s.code);
   afficher(`<h1>Salle ${h(s.code)}</h1><p>Connexion…</p>`);
@@ -111,10 +116,13 @@ async function relire() {
     if (n !== lecture || S !== moi) return;
     const retabli = coupure;
     coupure = false;
-    if (r.phase) { v = r; v.mode_manche ??= v.mode; dessiner(); } else if (retabli) dessiner();
+    if (r.phase) { v = verifierVersion(r); dessiner(); } else if (retabli) dessiner();
   } catch (err) {
     if (n !== lecture || S !== moi) return;
     if (err.message === "SALLE_INCONNUE" || err.message === "JOUEUR_INCONNU") return fermer(expliquer(err));
+    if (err.message === "PAGE_ANCIENNE" || err.message === "SERVEUR_ANCIEN") {
+      return afficher(`<h1>Mise à jour</h1><p>${expliquer(err)}</p><button class="gros" data-a="recharger">Recharger la page</button>`, { recharger: () => location.reload() });
+    }
     if (!coupure) { coupure = true; if (v) dessiner(); else afficher(`<h1>Salle ${h(S.code)}</h1><p class="alerte">${MESSAGES.RESEAU} Nouvel essai en cours.</p><button class="lien" data-a="quitter">Retour à l'accueil</button>`, { quitter: () => fermer() }); }
     delai = 4000;
   }
@@ -137,200 +145,307 @@ async function faire(nom, args = {}, bouton) {
   return true;
 }
 
-/* ---------- Écrans ---------- */
+/* ---------- Morceaux d'écran ---------- */
 
-const nom = (id) => h(v.joueurs.find((j) => j.id === id)?.nom ?? "Parti");
+const present = (id) => v.joueurs.some((j) => j.id === id);
+const nomBrut = (id) => v.noms?.[id] ?? v.joueurs.find((j) => j.id === id)?.nom ?? "Quelqu'un";
+const nom = (id) => h(nomBrut(id));
+const noms = (ids) => liste(ids.map(nom));
+const toi = (id) => (id === v.moi ? " (toi)" : v.phase !== "fin" && !present(id) ? " <small>a quitté</small>" : "");
 const hote = () => v.moi === v.hote;
-const vider = (id) => { const c = document.getElementById(id); if (c) c.value = ""; };
+const connectes = () => v.joueurs.filter((j) => j.la).length;
+const attendu = () => v.attendus.includes(v.moi);
+const autresAttendus = () => v.attendus.filter((i) => i !== v.moi);
+const quiManque = (f) => { const l = autresAttendus(); return l.length > 6 ? `${l.length} joueurs` : liste(l.map(f)); };
+const pluriel = (l) => (l.length > 1 ? "s" : "");
 
 function entete() {
-  return `<p class="manche"><span>Salle <b class="code">${h(v.code)}</b></span><button class="lien" data-a="quitter">Quitter</button></p>
+  const tour = (v.phase === "tour" || v.phase === "reponse") && v.tours > 1 ? `, tour ${Math.floor(v.rang / nbEtapes(v.ordre.length)) + 1} sur ${v.tours}` : "";
+  return `<p class="manche"><span>Salle <b class="code">${h(v.code)}</b>${tour}</span><button class="lien" data-a="quitter">Quitter</button></p>
     ${coupure ? `<p class="alerte" role="status">Connexion perdue. Nouvel essai en cours.</p>` : ""}${erreur ? `<p class="alerte" role="alert">${h(erreur)}</p>` : ""}`;
 }
 
 function maCarte() {
   if (!v.dedans) return `<p class="note">La manche a commencé sans toi. Tu joueras à la prochaine.</p>`;
-  const T = TEXTES[v.mode_manche], c = v.carte;
-  return `<div class="macarte" aria-label="${T.ton}">${c.averti ? "<em>Tu es l'imposteur</em>" : ""}${c.mot ? fiche(c.mot) : `<i>${T.rien} Bluffe, observe, et devine celui des autres.</i>`}</div>`;
+  const T = TEXTES[v.mode_manche], mot = v.mien ?? v.carte.mot;
+  return `<div class="macarte" aria-label="${T.ton}">${v.carte?.averti ? carteImposteur(v.nb_imposteurs, T, mot) : fiche(mot)}</div>`;
 }
 
-function tableau(actif) {
-  return `<div class="tableau">${v.ordre.map((id) => `<div class="${id === actif ? "actif" : ""}"><h3>${nom(id)}${id === v.moi ? " (toi)" : ""}</h3>
-    <ul>${v.dits.filter((d) => (v.mode_manche === "lieu" ? d.a : d.de) === id).map((d) => v.mode_manche === "lieu"
-      ? `<li><small>${nom(d.de)} demande</small> ${h(d.texte)} <mark class="${d.oui ? "oui" : "non"}">${d.oui ? "Oui" : "Non"}</mark></li>` : `<li>${h(d.texte)}</li>`).join("")}</ul></div>`).join("")}</div>`;
+// Ce que chacun a dit (Personnage) ou répondu (Lieu). bouton(id) : bouton de vote éventuel.
+function tableau(bouton = () => "") {
+  const lieu = v.mode_manche === "lieu";
+  const ligne = (d) => !lieu ? `<li>${h(d.texte)}</li>` : `<li><small>${nom(d.de)} demande</small> ${h(d.texte)} ${d.oui === null ? "<small>Sans réponse</small>" : `<mark class="${d.oui ? "oui" : "non"}">${d.oui ? "Oui" : "Non"}</mark>`}</li>`;
+  const actifs = v.phase === "tour" || v.phase === "reponse" ? v.attendus : [];
+  return `<div class="tableau">${v.ordre.map((id) => `<div class="${actifs.includes(id) ? "actif" : ""}"><h3>${nom(id)}${toi(id)}</h3>
+    <ul>${v.dits.filter((d) => (lieu ? d.a : d.de) === id).map(ligne).join("")}</ul>${bouton(id)}</div>`).join("")}</div>`;
 }
 
 const discussion = () => `<section class="discussion"><h2>Discussion</h2>
   <ul id="fil">${v.messages.map((m) => `<li><b>${h(m.nom)}</b> ${h(m.texte)}</li>`).join("") || `<li class="vide">Aucun message.</li>`}</ul>
   <div class="ligne"><input id="message" maxlength="200" placeholder="Écrire un message" aria-label="Message" autocomplete="off" data-entree="message"><button class="gros" data-a="message">Envoyer</button></div></section>`;
 
-const attente = (texte, passer) => `<p class="note" role="status">${texte}</p>${hote() ? `<button class="lien" data-a="passer">${passer}</button>` : ""}`;
+// Qui on attend (sauf si le titre le dit déjà). L'hôte peut passer à la suite sans eux.
+function attente(texte = "", citer = true) {
+  const l = autresAttendus();
+  if (citer && l.length) texte += ` On attend ${quiManque(nom)}.`;
+  return `${texte ? `<p class="note" role="status">${texte.trim()}</p>` : ""}${hote() && l.length ? `<button class="lien" data-a="passer">Ne plus attendre</button>` : ""}`;
+}
+const arret = () => (hote() ? `<button class="lien" data-a="arreter">Arrêter la manche</button>` : "");
 
 function reglagesHote(ouvert) {
   if (!hote()) {
-    const exclus = v.reglages.animes;
-    return `<section><h2>Réglages</h2><p>Mode ${TEXTES[v.mode].titre}${v.mode === "duel" ? `, à deux. ${REGLE_DUEL}` : `, ${v.tours} tour${v.tours > 1 ? "s" : ""}. ${REGLES[v.mode].find(([r]) => r === v.regle)[1].replace(/^Il/, "L'imposteur")}.`}</p>
-      ${exclus?.length ? `<p>Animés : ${exclus.map(h).join(", ")}.</p>` : ""}</section>`;
+    const animes = v.reglages.animes, duo = connectes() === 2;
+    return `<section><h2>${TEXTES[v.mode].titre}</h2><p>${DESCRIPTIONS[v.mode]}</p>
+      ${v.mode === "duel" || duo ? "" : `<p>${REGLES[v.mode].find(([r]) => r === v.regle)[1].replace(/^Il/, "L'imposteur")}.</p>`}
+      ${v.mode === "duel" ? "" : `<p>${v.tours} ${v.mode === "lieu" ? "question" : "mot"}${v.tours > 1 ? "s" : ""} par joueur.</p>`}
+      ${animes?.length ? `<p>Animés : ${animes.map(h).join(", ")}.</p>` : ""}</section>`;
   }
-  const corps = `<section><h2>Mode</h2><div class="choix deux">${["personnage", "lieu", "duel"].map((m) => `<label><input type="radio" name="mode" data-c="mode" value="${m}" ${R.mode === m ? "checked" : ""}><span>${TEXTES[m].titre}</span></label>`).join("")}</div>${R.mode === "duel" ? `<p>${REGLE_DUEL}</p>` : ""}</section>
-    ${choixAnimes(R)}${choixRegle(R)}
+  const corps = `<section><h2>Mode</h2><div class="choix deux">${["personnage", "lieu", "duel"].map((m) => `<label><input type="radio" name="mode" data-c="mode" value="${m}" ${R.mode === m ? "checked" : ""}><span>${TEXTES[m].titre}</span></label>`).join("")}</div>
+      <p class="note">${DESCRIPTIONS[R.mode]}</p></section>
+    ${choixAnimes(R)}${choixRegle(R, connectes())}
     ${R.mode === "duel" ? "" : `<section><h2>${R.mode === "lieu" ? "Questions" : "Mots"} par joueur</h2><div class="choix">${[1, 2, 3, 4].map((n) => `<label><input type="radio" name="tours" data-c="tours" value="${n}" ${R.tours === n ? "checked" : ""}><span>${n}</span></label>`).join("")}</div></section>`}`;
   return ouvert ? corps : `<details id="reglages"><summary>Changer les réglages</summary>${corps}</details>`;
 }
 
 function lancement() {
-  const la = v.joueurs.filter((j) => j.la).length;
-  if (!hote()) return `<p class="note" role="status">${nom(v.hote)} lance la ${v.manche ? "manche suivante" : "partie"}.</p>`;
-  const n = `${la} pour l'instant`;
-  const manque = R.mode === "duel" ? (la === 2 ? "" : `Le duel se joue à deux : il faut exactement deux joueurs connectés (${n}).`)
-    : la < 3 ? `Il faut au moins trois joueurs connectés (${n}).${la === 2 ? " À deux, choisis le mode Duel." : ""}` : "";
-  return `<button class="gros" data-a="lancer" ${manque || !compter(R) ? "disabled" : ""}>${v.manche ? "Manche suivante" : "Lancer la partie"}</button>
-    ${manque ? `<p class="note" role="status">${manque}</p>` : ""}`;
+  const n = connectes(), regles = resume(hote() ? R.mode : v.mode, n, true);
+  return `${regles ? `<p class="resume" role="status">${regles}</p>` : ""}${!hote() ? `<p class="note" role="status">${nom(v.hote)} lance la ${v.manche ? "manche suivante" : "partie"}.</p>`
+    : `<button class="gros" data-a="lancer" ${n < 2 || !compter(R) ? "disabled" : ""}>${v.manche ? "Manche suivante" : "Lancer la partie"}</button>${n < 2 ? `<p class="note" role="status">Il faut au moins deux joueurs connectés.</p>` : ""}`}`;
 }
 
 const listeJoueurs = (scores) => `<ol class="scores">${[...v.joueurs].sort((a, b) => (scores ? b.score - a.score : 0)).map((j) => `<li><span>${h(j.nom)}${j.id === v.moi ? " (toi)" : ""}${j.id === v.hote ? " <small>hôte</small>" : ""}${j.la ? "" : " <small>déconnecté</small>"}</span>
   ${scores ? `<b>${j.score}</b>` : ""}${hote() && j.id !== v.moi ? `<button class="lien" data-a="retirer" data-v="${j.id}" aria-label="Retirer ${h(j.nom)}">Retirer</button>` : ""}</li>`).join("")}</ol>`;
 
+const suiteDeManche = () => `<section><h2>Scores</h2>${listeJoueurs(true)}</section>${lancement()}${hote() ? reglagesHote(false) : ""}${discussion()}`;
+
+/* ---------- Écrans ---------- */
+
 function dessiner() {
   if (!v) return;
-  if (hote() && !R) R = { ...reglagesDe(v.reglages.animes ? v.mode : "personnage") };
+  if (hote() && !R) R = reglagesDe(v.reglages.animes ? v.mode : "personnage");
   if (!hote()) R = null;
-  const joueur = v.phase === "tour" || v.phase === "duel" ? v.ordre[v.rang % v.ordre.length] : v.phase === "reponse" ? v.question.a
-    : v.phase === "duel_reponse" ? v.ordre.find((i) => i !== v.question.de) : null;
-  const aMoi = joueur === v.moi || (v.phase === "vote" && v.dedans && v.mon_vote == null) || (v.phase === "chance" && v.imposteur === v.moi);
+  const enManche = v.phase !== "salon" && v.phase !== "fin", aMoi = enManche && attendu();
   document.title = aMoi ? "À toi ! L'imposteur" : "L'imposteur";
-  const cleEcran = [v.phase, v.manche, v.rang, hote()].join();
+  // Un nouvel écran remonte en haut de page. Tant qu'on attend les autres, ou pendant un vote, l'écran ne bouge pas.
+  const cleEcran = [v.manche, enManche && !aMoi && v.phase !== "vote" ? "attente" : [v.phase, v.rang]].join();
   const garde = cleEcran === ecran;
-  if (!garde) { cible = duel.choix = null; if (v.phase === "tour") idees = melanger(donnees.questions, Math.random); }
+  if (!garde) { cible = avis = duel.choix = duel.marque = null; if (v.phase === "tour") idees = melanger(donnees.questions, Math.random); }
   ecran = cleEcran;
 
-  let corps = "";
   const g = {
     quitter: () => { if (confirm("Quitter la salle ?")) { const s = S; fermer(); appeler("quitter", { p_code: s.code, p_jeton: s.jeton }).catch(() => {}); } },
     retirer: (id) => { if (confirm(`Retirer ${v.joueurs.find((j) => j.id === +id)?.nom} de la salle ?`)) faire("quitter", { p_qui: +id }); },
-    passer: (_, b) => faire("passer", { p_phase: v.phase, p_rang: v.rang }, b),
-    message: async () => { const t = app.querySelector("#message").value.trim(); if (!t) return; vider("message"); if (!(await faire("message", { p_texte: t }))) { const c = document.getElementById("message"); if (c && !c.value) c.value = t; } },
+    passer: (_, b) => { if (confirm(`Continuer sans attendre ${quiManque(nomBrut)} ?`)) faire("passer", { p_phase: v.phase, p_rang: v.rang }, b); },
+    arreter: (_, b) => { if (confirm("Arrêter la manche pour tout le monde ?")) faire("arreter", {}, b); },
+    message: async () => {
+      const champ = app.querySelector("#message"), t = champ.value.trim();
+      if (!t) return;
+      champ.value = "";
+      if (!(await faire("message", { p_texte: t }))) { const c = document.getElementById("message"); if (c && !c.value) c.value = t; }
+    },
   };
-  if (hote() && (v.phase === "salon" || v.phase === "fin")) Object.assign(g, gestesHote());
-
-  if (v.phase === "salon") {
-    const lien = location.origin + location.pathname + "#" + v.code;
-    corps = `<h1>Salle <span class="code">${h(v.code)}</span></h1>${v.info ? `<p class="note">${h(v.info)}</p>` : ""}
-      <p>Envoie ce code ou le lien à tes amis.</p>
-      <button class="gros creux" data-a="partager">${navigator.share ? "Envoyer le lien" : "Copier le lien"}</button>
-      <section><h2>Joueurs</h2>${listeJoueurs(v.manche > 0)}</section>${reglagesHote(true)}${lancement()}${discussion()}`;
-    g.partager = async (_, b) => {
-      try { if (navigator.share) await navigator.share({ title: "L'imposteur", text: "Rejoins ma salle", url: lien }); else { await navigator.clipboard.writeText(lien); b.textContent = "Lien copié"; } }
-      catch (err) { if (err.name !== "AbortError") b.textContent = lien; }
-    };
-  } else if (v.mode_manche === "duel") {
-    corps = ecranDuel(joueur, g);
-  } else if (v.phase === "tour") {
-    if (joueur === v.moi && v.mode_manche === "personnage") {
-      corps = `<h1>À toi, dis un mot</h1>${maCarte()}<div class="ligne"><input id="mot" maxlength="40" placeholder="Ton mot" aria-label="Ton mot" autocomplete="off" data-entree="dire"><button class="gros" data-a="dire">Envoyer</button></div>
-        <p class="note">Assez précis pour rassurer, assez vague pour ne rien donner à l'imposteur.</p>`;
-      g.dire = () => faire("dire", { p_texte: app.querySelector("#mot").value, p_cible: null }, app.querySelector("[data-a=dire]"));
-    } else if (joueur === v.moi) {
-      const autres = v.ordre.filter((i) => i !== v.moi);
-      const recues = (i) => v.dits.filter((d) => d.a === i).length;
-      cible ??= autres.reduce((a, b) => (recues(b) < recues(a) ? b : a));
-      corps = `<h1>À toi, pose une question</h1>${maCarte()}
-        <div class="choix" role="radiogroup" aria-label="À qui ?">${autres.map((i) => `<label><input type="radio" name="cible" data-c="cible" value="${i}" ${i === cible ? "checked" : ""}><span>à ${nom(i)}</span></label>`).join("")}</div>
-        <div class="saisie"><textarea id="question" rows="2" maxlength="120" aria-label="Question" data-entree="dire">${h(idees[0])}</textarea>
-        <button class="lien" data-a="idee">Autre idée de question</button><button class="gros" data-a="dire">Envoyer la question</button></div>`;
-      g.cible = (x) => { cible = +x; };
-      g.idee = () => { idees.push(idees.shift()); app.querySelector("#question").value = idees[0]; };
-      g.dire = () => faire("dire", { p_texte: app.querySelector("#question").value, p_cible: cible }, app.querySelector("[data-a=dire]"));
-    } else corps = `<h1>Au tour de ${nom(joueur)}</h1>${maCarte()}${attente(v.mode_manche === "lieu" ? "Une question arrive…" : "Un mot arrive…", "Passer son tour")}`;
-    corps += tableau(joueur);
-  } else if (v.phase === "reponse") {
-    const q = v.question;
-    corps = `<h1>${q.a === v.moi ? `${nom(q.de)} te demande` : `${nom(q.de)} demande à ${nom(q.a)}`}</h1><p class="question">${h(q.texte)}</p>
-      ${q.a === v.moi ? `<div class="ouinon"><button class="gros" data-a="rep" data-v="oui">Oui</button><button class="gros" data-a="rep" data-v="non">Non</button></div>` : attente(`${nom(q.a)} réfléchit…`, "Passer cette question")}
-      ${maCarte()}${tableau(q.a)}`;
-    g.rep = (x, b) => faire("repondre", { p_oui: x === "oui" }, b);
-  } else if (v.phase === "vote") {
-    const manquent = v.ordre.filter((i) => !v.ont_vote.includes(i));
-    corps = `<h1>Qui est l'imposteur ?</h1>${tableau()}
-      ${v.dedans ? `<div class="votes">${v.ordre.filter((i) => i !== v.moi).map((i) => `<button class="gros ${v.mon_vote === i ? "" : "creux"}" data-a="vote" data-v="${i}" aria-pressed="${v.mon_vote === i}">${nom(i)}</button>`).join("")}</div>` : ""}
-      ${attente(`${v.mon_vote != null ? "Vote enregistré, tu peux encore en changer. " : ""}On attend ${manquent.map(nom).join(", ")}.`, "Clore le vote")}
-      ${maCarte()}${discussion()}`;
-    g.vote = (x, b) => faire("voter", { p_pour: +x }, b);
-  } else if (v.phase === "chance") {
-    corps = v.imposteur === v.moi
-      ? `<h1>Tu es démasqué</h1><p>Dernière chance : quel est ${TEXTES[v.mode_manche].le} des autres ?</p><div class="ligne"><input id="essai" maxlength="60" placeholder="Ta réponse" aria-label="Ta réponse" autocomplete="off" data-entree="deviner"><button class="gros" data-a="deviner">Valider</button></div>${maCarte()}${tableau()}`
-      : `<h1>${nom(v.imposteur)} est démasqué</h1>${attente(`Dernière chance : ${nom(v.imposteur)} essaie de deviner ${TEXTES[v.mode_manche].le} des autres.`, "Ne plus attendre")}${tableau()}`;
-    g.deviner = () => faire("deviner", { p_texte: app.querySelector("#essai").value }, app.querySelector("[data-a=deviner]"));
-  } else {
-    const imp = nom(v.imposteur), perdu = v.demasque && !v.devine;
-    corps = `<h1>${!v.demasque ? "L'imposteur s'échappe" : perdu ? "L'imposteur a perdu" : "L'imposteur a deviné"}</h1>
-      <p class="verdict">C'était <strong>${v.imposteur === v.moi ? "toi" : imp}</strong>.${v.essai ? ` Sa réponse : « ${h(v.essai)} ».` : ""}</p>
-      ${perdu && v.essai && v.dedans && v.imposteur !== v.moi ? `<button class="lien" data-a="accepter">Accepter quand même sa réponse</button>` : ""}
-      <dl class="reponse"><div><dt>Les autres avaient</dt><dd>${fiche(v.commun)}</dd></div><div><dt>${imp} avait</dt><dd>${v.autre ? fiche(v.autre) : "<b>Rien</b>"}</dd></div></dl>
-      ${v.mode_manche === "personnage" && v.autre && v.points_communs ? `<p>Leurs points communs : ${h(v.points_communs)}.</p>` : ""}
-      <p>Votes : ${v.ordre.map((i) => `${nom(i)} contre ${v.votes[i] ? nom(v.votes[i]) : "personne"}`).join(", ")}.</p>
-      <section><h2>Scores</h2>${listeJoueurs(true)}</section>${lancement()}${hote() ? reglagesHote(false) : ""}${discussion()}`;
-    g.accepter = (_, b) => faire("accepter", {}, b);
-  }
-  afficher(entete() + corps, g, garde);
-  if (v.mode_manche === "duel") marquer(duel.choix, duel.barres);
+  if (hote() && !enManche) Object.assign(g, gestesHote());
+  const ecrans = { salon: ecranSalon, tour: ecranTour, reponse: ecranReponse, vote: ecranVote, chance: ecranChance, avis: ecranAvis, duel: ecranDuel, duel_reponse: ecranDuel,
+    fin: { imposteur: finImposteurs, duo: finDuo, duel: finDuel }[v.forme] };
+  afficher(entete() + ecrans[v.phase](g), g, garde);
+  if (v.phase === "duel" || v.phase === "duel_reponse") duel.marque?.();
   const fil = app.querySelector("#fil");
   if (fil) fil.scrollTop = fil.scrollHeight;
 }
 
-function ecranDuel(joueur, g) {
+function ecranSalon(g) {
+  const lien = location.origin + location.pathname + "#" + v.code;
+  g.partager = async (_, b) => {
+    try { if (navigator.share) await navigator.share({ title: "L'imposteur", text: "Rejoins ma salle", url: lien }); else { await navigator.clipboard.writeText(lien); b.textContent = "Lien copié"; } }
+    catch (err) { if (err.name !== "AbortError") b.textContent = lien; }
+  };
+  return `<h1>Salle <span class="code">${h(v.code)}</span></h1>${v.info ? `<p class="note">${h(v.info)}</p>` : ""}
+    <p>Envoie ce code ou le lien à tes amis. De 2 à ${MAX_JOUEURS} joueurs.</p>
+    <button class="gros creux" data-a="partager">${navigator.share ? "Envoyer le lien" : "Copier le lien"}</button>
+    <section><h2>Joueurs (${v.joueurs.length})</h2>${listeJoueurs(v.manche > 0)}</section>${reglagesHote(true)}${lancement()}${discussion()}`;
+}
+
+// Par défaut, chacun questionne le suivant, puis celui d'après au tour d'après : tout le monde est interrogé autant.
+function cibleParDefaut() {
+  const o = v.ordre, n = o.length, i = o.indexOf(v.moi), tour = Math.floor(v.rang / nbEtapes(n));
+  for (let k = 0; k < n - 1; k++) { const c = o[(i + 1 + ((tour + k) % (n - 1))) % n]; if (present(c)) return c; }
+}
+
+function ecranTour(g) {
+  const lieu = v.mode_manche === "lieu", duo = v.forme === "duo", avec = autresAttendus();
+  if (!attendu()) {
+    const envoi = v.mon_envoi;
+    return `<h1>${envoi ? "C'est envoyé" : `Au tour de ${noms(avec)}`}</h1>
+      ${envoi ? `<p>${lieu ? `Ta question à ${nom(envoi.a)}` : "Ton mot"} : « ${h(lieu ? envoi.texte : envoi)} ». Tout s'affichera en même temps.</p>` : ""}${maCarte()}${attente("", !!envoi)}${tableau()}${arret()}`;
+  }
+  const ensemble = avec.length ? `<p class="note">${noms(avec)} ${avec.length > 1 ? "écrivent" : "écrit"} en même temps que toi. Tout s'affichera ensemble.</p>` : "";
+  if (!lieu) {
+    g.dire = () => faire("dire", { p_texte: app.querySelector("#mot").value, p_cible: null }, app.querySelector("[data-a=dire]"));
+    return `<h1>À toi, dis un mot</h1>${maCarte()}<div class="ligne"><input id="mot" maxlength="40" placeholder="Ton mot" aria-label="Ton mot" autocomplete="off" data-entree="dire"><button class="gros" data-a="dire">Envoyer</button></div>
+      <p class="note">${duo ? "Assez précis pour comparer, assez vague pour ne pas donner ton personnage." : "Assez précis pour rassurer, assez vague pour ne rien donner à l'imposteur."}</p>${ensemble}${tableau()}${arret()}`;
+  }
+  const autres = v.ordre.filter((i) => i !== v.moi && present(i));
+  if (!autres.includes(cible)) cible = cibleParDefaut();
+  g.cible = (x) => { cible = +x; };
+  g.idee = () => { idees.push(idees.shift()); app.querySelector("#question").value = idees[0]; };
+  g.dire = () => faire("dire", { p_texte: app.querySelector("#question").value, p_cible: cible }, app.querySelector("[data-a=dire]"));
+  return `<h1>À toi, pose une question${duo ? ` à ${nom(cible)}` : ""}</h1>${maCarte()}
+    ${duo ? "" : `<div class="choix" role="radiogroup" aria-label="À qui ?">${autres.map((i) => `<label><input type="radio" name="cible" data-c="cible" value="${i}" ${i === cible ? "checked" : ""}><span>à ${nom(i)}</span></label>`).join("")}</div>`}
+    <div class="saisie"><textarea id="question" rows="2" maxlength="120" aria-label="Question" data-entree="dire">${h(idees[0])}</textarea>
+    <button class="lien" data-a="idee">Autre idée de question</button><button class="gros" data-a="dire">Envoyer la question</button></div>${ensemble}${tableau()}${arret()}`;
+}
+
+function ecranReponse(g) {
+  const miennes = v.questions.filter((q) => q.a === v.moi && !(q.de in v.mes_reponses));
+  if (miennes.length) {
+    g.rep = (x, b) => { const [de, oui] = x.split(":"); faire("repondre", { p_de: +de, p_oui: oui === "oui" }, b); };
+    return `<h1>${miennes.length > 1 ? `${miennes.length} questions pour toi` : `${nom(miennes[0].de)} te demande`}</h1>
+      ${miennes.map((q) => `<div class="votes">${miennes.length > 1 ? `<small>${nom(q.de)} te demande</small>` : ""}<p class="question">${h(q.texte)}</p>
+        <div class="ouinon"><button class="gros" data-a="rep" data-v="${q.de}:oui">Oui</button><button class="gros" data-a="rep" data-v="${q.de}:non">Non</button></div></div>`).join("")}${maCarte()}${tableau()}${arret()}`;
+  }
+  const seule = v.questions.length === 1 ? v.questions[0] : null;
+  return `<h1>${seule ? `${nom(seule.de)} demande à ${nom(seule.a)}` : "Les réponses arrivent"}</h1>
+    ${seule ? `<p class="question">${h(seule.texte)}</p>` : `<ul class="bilan">${v.questions.map((q) => `<li><small>${nom(q.de)} demande à ${nom(q.a)}</small><p>${h(q.texte)}</p></li>`).join("")}</ul>`}
+    ${attente()}${maCarte()}${tableau()}${arret()}`;
+}
+
+function ecranVote(g) {
+  const k = v.nb_imposteurs, choix = v.mon_vote ?? [], plein = choix.length >= k;
+  g.vote = (x, b) => faire("voter", { p_pour: +x }, b);
+  const bouton = (id) => {
+    if (!v.dedans || id === v.moi) return "";
+    const choisi = choix.includes(id);
+    return `<button class="gros ${choisi ? "" : "creux"}" data-a="vote" data-v="${id}" aria-pressed="${choisi}" aria-label="Désigner ${nom(id)}" ${k > 1 && plein && !choisi ? "disabled" : ""}>${choisi ? "Désigné" : "Désigner"}</button>`;
+  };
+  const consigne = !v.dedans ? "" : k === 1 ? (plein ? "Vote enregistré, tu peux encore en changer." : "Désigne quelqu'un.")
+    : plein ? "Votes enregistrés. Pour changer, retire d'abord un nom." : `Désigne ${k} joueurs (${choix.length} sur ${k}).`;
+  return `<h1>${k > 1 ? `Qui sont les ${k} imposteurs ?` : "Qui est l'imposteur ?"}</h1>${attente(consigne)}${tableau(bouton)}${maCarte()}${arret()}${discussion()}`;
+}
+
+function ecranChance(g) {
+  const T = TEXTES[v.mode_manche], l = v.demasques;
+  if (attendu()) {
+    g.deviner = () => faire("deviner", { p_texte: app.querySelector("#essai").value }, app.querySelector("[data-a=deviner]"));
+    return `<h1>Le vote te désigne</h1><p>Dernière chance : quel est ${T.le} des autres ?</p><div class="ligne"><input id="essai" maxlength="60" placeholder="Ta réponse" aria-label="Ta réponse" autocomplete="off" data-entree="deviner"><button class="gros" data-a="deviner">Valider</button></div>${maCarte()}${tableau()}${arret()}`;
+  }
+  return `<h1>Le vote a démasqué ${noms(l)}</h1>${attente(v.mon_essai ? `Ta réponse : « ${h(v.mon_essai)} ».` : `Dernière chance de deviner ${T.le} des autres.`)}${maCarte()}${tableau()}${arret()}`;
+}
+
+function ecranAvis(g) {
+  const autre = v.ordre.find((i) => i !== v.moi);
+  if (!attendu()) return `<h1>${v.dedans ? "Réponse envoyée" : "Même carte, ou pas ?"}</h1>${attente()}${maCarte()}${tableau()}${arret()}`;
+  g.avis = (x) => { avis = x === "true"; dessiner(); };
+  g.valider = () => faire("avis", { p_meme: avis, p_texte: app.querySelector("#essai")?.value ?? "" }, app.querySelector("[data-a=valider]"));
+  return `<h1>Même ${v.mode_manche === "lieu" ? "lieu" : "personnage"}, ou pas ?</h1><p>D'après toi, ${nom(autre)} et toi, vous avez…</p>${formulaireAvis(v.mode_manche, nom(autre), avis)}${maCarte()}${tableau()}${arret()}`;
+}
+
+function finImposteurs(g) {
+  const k = v.imposteurs.length, d = v.demasques.length, juge = v.dedans && !v.imposteurs.includes(v.moi);
+  g.accepter = (x, b) => faire("accepter", { p_qui: +x }, b);
+  const titre = k === 1 ? (!d ? "L'imposteur s'échappe" : v.devines.length ? "L'imposteur a deviné" : "L'imposteur a perdu")
+    : !d ? "Les imposteurs s'échappent" : d === k ? `Les ${k} imposteurs sont démasqués` : `${d} imposteur${pluriel(v.demasques)} sur ${k} démasqué${pluriel(v.demasques)}`;
+  const ligne = (i) => {
+    const essai = v.essais[i], pris = v.demasques.includes(i), malin = v.devines.includes(i);
+    return `<li><p>${pris ? "Le vote a" : "Personne n'a"} démasqué <strong>${nom(i)}</strong>${toi(i)}${malin ? `, mais sa réponse est bonne : « ${h(essai)} ».` : `.${essai ? ` Sa réponse : « ${h(essai)} ».` : ""}`}</p>
+      ${pris && !malin && essai && juge && present(i) ? `<button class="lien" data-a="accepter" data-v="${i}">Accepter quand même sa réponse</button>` : ""}</li>`;
+  };
+  const voix = v.ordre.map((i) => [i, v.ordre.filter((x) => (v.votes[x] ?? []).includes(i))]).filter(([, l]) => l.length).sort((a, b) => b[1].length - a[1].length);
+  return `<h1>${titre}</h1><ul class="bilan">${v.imposteurs.map(ligne).join("")}</ul>
+    ${devoiles([{ titre: "Les autres avaient", mot: v.commun }, { titre: k > 1 ? "Les imposteurs avaient" : `${nom(v.imposteurs[0])} avait`, mot: v.autre, fort: true }])}
+    ${v.mode_manche === "personnage" && v.autre ? pointsCommuns(v.points_communs) : ""}
+    ${voix.length ? `<section><h2>Votes</h2><ul class="voix">${voix.map(([i, l]) => `<li><b>${nom(i)}</b><span>${l.map(nom).join(", ")}</span></li>`).join("")}</ul></section>` : ""}${suiteDeManche()}`;
+}
+
+function finDuo(g) {
+  const T = TEXTES[v.mode_manche];
+  g.accepter = (x, b) => faire("accepter", { p_qui: +x }, b);
+  return `<h1>${v.meme ? T.meme : T.differents}</h1>
+    ${bilanDuo(v.meme, v.ordre.map((i) => { const a = v.avis[i]; return { nom: nom(i) + toi(i), avis: a,
+      accepter: !v.meme && a?.essai && !a.trouve && v.dedans && i !== v.moi && present(i) ? `<button class="lien" data-a="accepter" data-v="${i}">Accepter quand même sa réponse</button>` : "" }; }))}
+    ${devoiles(v.meme ? [{ titre: "Vous aviez", mot: v.cartes[v.ordre[0]] }] : v.ordre.map((i) => ({ titre: `${nom(i)} avait`, mot: v.cartes[i] })))}
+    ${v.mode_manche === "personnage" && !v.meme ? pointsCommuns(v.points_communs) : ""}${suiteDeManche()}`;
+}
+
+/* ---------- Plus fort que ---------- */
+
+function ecranDuel(g) {
   const cleManche = v.code + v.manche;
   if (duel.manche !== cleManche) {
     const memo = lire("barres", null);
-    duel = { manche: cleManche, choix: null, barres: new Set(memo?.manche === cleManche ? memo.liste : []) };
+    duel = { manche: cleManche, choix: null, cible: null, barres: memo?.manche === cleManche ? memo.par ?? {} : {} };
   }
-  if (v.phase === "fin") {
-    const perdant = v.ordre.find((i) => i !== v.gagnant);
-    const trouve = v.gagnant === v.moi ? `Tu as trouvé le personnage ${de(nom(perdant))}` : `${nom(v.gagnant)} a trouvé ${perdant === v.moi ? "ton personnage" : `le personnage ${de(nom(perdant))}`}`;
-    return `<h1>${v.gagnant === v.moi ? "Tu as gagné" : `${nom(v.gagnant)} a gagné`}</h1>
-      <p class="verdict">${v.abandon ? (perdant === v.moi ? "Tu as abandonné" : `${nom(perdant)} a abandonné`) : trouve}.</p>
-      ${devoiles(v.ordre.map((i) => [`${nom(i)} avait`, v.caches[i]]))}
-      <section><h2>Scores</h2>${listeJoueurs(true)}</section>${lancement()}${hote() ? reglagesHote(false) : ""}${discussion()}`;
+  const deux = v.ordre.length === 2, question = v.question?.nom;
+  const caches = v.ordre.filter((i) => !(i in v.trouves)), cibles = caches.filter((i) => i !== v.moi);
+  const sur = (id) => v.dits.filter((d) => d.a === id); // ce qui a été dit du personnage de id
+  const places = v.dedans ? [v.moi, ...v.ordre.filter((i) => i !== v.moi)] : v.ordre, k = v.ordre.indexOf(v.joueur);
+  const suivant = [...v.ordre.slice(k + 1), ...v.ordre.slice(0, k)].find(present);
+  const haut = bandeau(places.map(nom), v.attendus.map((i) => places.indexOf(i)), !!question, v.dedans ? 0 : -1, places.indexOf(suivant));
+  const trouves = v.ordre.filter((i) => i in v.trouves);
+  const dejaTrouves = trouves.length ? `<p>Déjà trouvé${pluriel(trouves)} : ${liste(trouves.map((i) => `${h(v.trouves[i][0])} (${nom(i)})`))}.</p>` : "";
+  const ici = decouverte(v.dits.filter((d) => question && d.rang === v.rang && d.rep === "trouve").map((d) => d.a), v.moi, nom);
+  // Le bandeau dit déjà qui on attend. À deux, on ne peut passer que quelqu'un qui a perdu la connexion.
+  const absent = autresAttendus().find((i) => !v.joueurs.find((j) => j.id === i)?.la);
+  const patience = deux && !absent ? "" : attente(absent ? `${nom(absent)} a perdu la connexion.` : "", false);
+
+  if (!v.dedans) return `${haut}<h1>${question ? `${nom(v.question.de)} a choisi ${h(question)}` : `${nom(v.joueur)} choisit un personnage`}</h1>${ici}${patience}${maCarte()}
+    ${caches.map((i) => savoir(`Le personnage ${de(nom(i))} est`, sur(i))).join("")}${dejaTrouves}${arret()}${discussion()}`;
+
+  g.abandonner = (_, b) => { if (confirm("Abandonner la manche ? L'autre joueur marque un point.")) faire("duel_abandonner", {}, b); };
+  const [monNom, anime, monImage] = v.mien, cache = caches.includes(v.moi), autre = cibles[0];
+  const bas = `${dejaTrouves}${cache ? savoir(deux ? `${nom(autre)} sait que le tien est` : "Les autres savent que le tien est", sur(v.moi)) : ""}${deux ? `<button class="lien" data-a="abandonner">Abandonner la manche</button>` : arret()}${discussion()}`;
+  if (question && attendu()) {
+    g.rep = (p_rep, b) => faire("duel_repondre", { p_rep }, b);
+    return `${haut}<h1>${nom(v.question.de)} a choisi ${h(question)}</h1>${ici}
+      <div class="face"><div class="macarte">${fiche([monNom, "Ton personnage", monImage])}</div>${proposee(v.persos, question)}</div>${barreReponse(question)}${bas}`;
   }
 
-  const autre = v.ordre.find((i) => i !== v.moi);
-  const duo = v.dedans ? [v.moi, autre] : v.ordre;
-  const sur = (id) => v.dits.filter((d) => d.de !== id); // réponses sur le personnage de id
-  const question = v.phase === "duel_reponse" ? v.question.nom : "";
-  const monTour = joueur === v.moi;
-  const haut = bandeau(duo.map(nom), duo.indexOf(joueur), !!question, duo.indexOf(v.moi));
-  const absent = monTour || v.joueurs.find((j) => j.id === joueur)?.la ? "" : attente(`${nom(joueur)} a perdu la connexion.`, "Passer son tour");
-  if (!v.dedans) return `${haut}<h1>${question ? `${nom(v.question.de)} a choisi ${h(question)}` : `${nom(joueur)} choisit un personnage`}</h1>${absent}${maCarte()}
-    ${v.ordre.map((i) => savoir(`Le personnage ${de(nom(i))} est`, sur(i))).join("")}${discussion()}`;
-
-  const [monNom, anime, monImage] = v.mien;
-  const mien = `<div class="macarte neutre petite">${fiche([monNom, `Ton personnage (${anime})`, monImage])}</div>`;
-  const sien = savoir(`Le personnage ${de(nom(autre))} est`, sur(autre));
-  const bas = `${savoir(`${nom(autre)} sait que le tien est`, sur(v.moi))}<button class="lien" data-a="abandonner">Abandonner la manche</button>${discussion()}`;
-  const faits = new Set(sur(autre).map((d) => d.nom));
-  const marque = () => marquer(duel.choix, duel.barres);
+  if (!cibles.includes(duel.cible)) duel.cible = cibles.find((i) => v.ordre.indexOf(i) > v.ordre.indexOf(v.moi)) ?? cibles[0];
+  const barres = () => (duel.barres[duel.cible] ??= []);
+  const doffice = () => ecartes(v.dits, duel.cible, v.doubles);
+  const ficheCible = () => savoir(`Le personnage ${de(nom(duel.cible))} est`, sur(duel.cible));
+  duel.marque = () => marquerGrille(duel.choix, new Set(barres()), doffice(), deux ? "" : nom(duel.cible));
   const proposer = (p_nom, b) => faire("duel_choisir", { p_nom }, b);
   Object.assign(g, {
-    abandonner: (_, b) => { if (confirm("Abandonner la manche ? L'autre joueur marque un point.")) faire("duel_abandonner", {}, b); },
-    rep: (p_rep, b) => faire("duel_repondre", { p_rep }, b),
-    choisir: (n) => { duel.choix = duel.choix === n ? null : n; marque(); montrerChoix(); },
-    barrer: (n) => {
-      duel.barres.delete(n) || duel.barres.add(n);
-      garder("barres", { manche: cleManche, liste: [...duel.barres] });
-      duel.choix = null; marque();
+    cible: (x) => { duel.cible = +x; app.querySelector("#fiche").innerHTML = ficheCible(); duel.marque(); },
+    choisir: (x) => { duel.choix = duel.choix === x ? null : x; duel.marque(); montrerChoix(); },
+    barrer: (x) => {
+      if (doffice().has(x)) return;
+      duel.barres[duel.cible] = barres().includes(x) ? barres().filter((y) => y !== x) : [...barres(), x];
+      garder("barres", { manche: cleManche, par: duel.barres });
+      duel.choix = null; duel.marque();
     },
     proposer: (_, b) => proposer(duel.choix, b),
     proposerAutre: () => proposer(nomSaisi(v.persos), app.querySelector("[data-a=proposerAutre]")),
   });
-  if (monTour && question) return `${haut}<h1>${nom(autre)} a choisi ${h(question)}</h1>
-    <div class="face"><div class="macarte">${fiche([monNom, "Ton personnage", monImage])}</div>${proposee(v.persos, question)}</div>${barreReponse(question)}${bas}`;
-  // Les explications disparaissent dès qu'une réponse a été donnée.
-  if (monTour) return `${haut}<h1>Choisis un personnage</h1>${sien ? "" : `<p>${nom(autre)} dira si le sien est plus fort ou moins fort. Si c'est justement le sien, tu gagnes.</p>`}
-    ${mien}${sien}${grille(v.persos, "choisir", faits)}${autreNom}${bas}${barreChoix}`;
-  return `${haut}${question ? `<h1>Tu as choisi ${h(question)}</h1><p>${nom(autre)} doit dire si le sien est plus fort ou moins fort.</p>`
-    : `<h1>${nom(autre)} choisit un personnage</h1>${annonce(nom(autre), sur(autre).at(-1))}${sur(v.moi).length ? "" : "<p>Ensuite, tu diras si le tien est plus fort ou moins fort.</p>"}`}
-    ${absent}${mien}${sien}<section><h2>En attendant, barre ceux que tu élimines</h2>${grille(v.persos, "barrer", faits)}</section>${bas}`;
+
+  const faits = dejaDits(v.dits, cibles), dernier = annonce(deux ? sur(autre) : v.dits, nom, deux);
+  const mien = `<div class="macarte neutre petite">${fiche([monNom, `Ton personnage (${anime})`, monImage])}</div>${cache ? "" : `<p class="note">Ton personnage est connu de tous, mais tu peux encore marquer des points.</p>`}`;
+  const recherche = `${choixCible(cibles, duel.cible, nom)}<div id="fiche">${ficheCible()}</div>`;
+  // Les explications disparaissent une fois qu'on a joué.
+  const dejaJoue = v.dits.some((d) => d.de === v.moi), doubles = v.doubles ? " Plusieurs joueurs peuvent avoir le même personnage." : "";
+  if (!question && v.joueur === v.moi) return `${haut}<h1>Choisis un personnage</h1>${deux ? "" : dernier}
+    ${dejaJoue ? "" : `<p>${deux ? `${nom(autre)} dira si le sien est plus fort ou moins fort. Si c'est justement le sien, tu gagnes.` : `Tous ceux qui sont encore cachés diront si le leur est plus fort ou moins fort. Si c'est justement celui de quelqu'un, tu marques 1 point.${doubles}`}</p>`}
+    ${mien}${recherche}${grille(v.persos, "choisir", faits)}${autreNom}${bas}${barreChoix}`;
+  return `${haut}${question ? `<h1>${v.question.de === v.moi ? "Tu as" : `${nom(v.question.de)} a`} choisi ${h(question)}</h1>${ici}${deux ? `<p>${nom(autre)} doit dire si le sien est plus fort ou moins fort.</p>` : v.ma_reponse ? `<p>Ta réponse est envoyée. Toutes s'afficheront ensemble.</p>` : ""}`
+    : `<h1>${nom(v.joueur)} choisit un personnage</h1>${dernier}${cache && !sur(v.moi).length ? "<p>Ensuite, tu diras si le tien est plus fort ou moins fort.</p>" : ""}`}
+    ${patience}${mien}${recherche}<section><h2>En attendant, barre ceux que tu élimines</h2>${grille(v.persos, "barrer", faits)}</section>${bas}`;
 }
+
+function finDuel() {
+  const deux = v.ordre.length === 2, g = v.gagnant;
+  const titre = v.arret === "hote" ? "Manche arrêtée" : deux ? (g === v.moi ? "Tu as gagné" : `${nom(g)} a gagné`) : g == null ? "Tous les personnages sont trouvés" : g === v.moi ? "Personne n'a trouvé ton personnage" : `Personne n'a trouvé ${nom(g)}`;
+  const note = (i) => {
+    const d = v.dits.find((x) => x.a === i && (x.rep === "trouve" || x.rep === "parti"));
+    return d ? (d.rep === "parti" ? "A quitté la partie" : `Trouvé par ${nom(d.de)}`) : "Jamais trouvé";
+  };
+  const perdant = v.ordre.find((i) => i !== g), sien = perdant === v.moi ? "ton personnage" : `le personnage ${de(nom(perdant))}`;
+  const detail = v.arret === "hote" ? "" : v.arret === "abandon" ? `${perdant === v.moi ? "Tu as" : `${nom(perdant)} a`} abandonné.`
+    : deux ? `${g === v.moi ? "Tu as" : `${nom(g)} a`} trouvé ${sien}.` : g != null ? "Rester le dernier caché rapporte 1 point." : "";
+  return `<h1>${titre}</h1>${detail && `<p class="verdict">${detail}</p>`}
+    ${devoiles(v.ordre.map((i) => ({ titre: `${nom(i)} avait`, mot: v.caches[i], fort: i === g, note: deux ? "" : note(i) })))}${suiteDeManche()}`;
+}
+
+/* ---------- Réglages et lancement (hôte) ---------- */
 
 function gestesHote() {
   let envoi;
@@ -339,11 +454,11 @@ function gestesHote() {
   // Les réglages partent un peu après le dernier clic, pour que les autres les voient.
   const change = () => {
     const b = app.querySelector("[data-a=lancer]");
-    const la = v.joueurs.filter((j) => j.la).length;
-    if (b) b.disabled = (R.mode === "duel" ? la !== 2 : la < 3) || !compter(R);
+    if (b) b.disabled = connectes() < 2 || !compter(R);
     clearTimeout(envoi);
     envoi = setTimeout(() => { if (S && R) envoyer().catch(() => {}); }, 500);
   };
+  const avecImage = (x) => [...x, image(...x)];
   return {
     ...gestesReglages(R, change),
     mode: (m) => { R = reglagesDe(m); change(); dessiner(); },
@@ -352,11 +467,10 @@ function gestesHote() {
       clearTimeout(envoi); b.disabled = true; erreur = "";
       try {
         await envoyer();
-        if (R.mode === "duel") await appeler("duel_lancer", { p_code: S.code, p_jeton: S.jeton, p_paquet: R.tous.filter((a) => R.choisis.has(a))
-          .map((g) => ({ g, p: EQUIPES.get(g).map((x) => [...x, image(...x)]) })) });
-        else await appeler("lancer", { p_code: S.code, p_jeton: S.jeton, p_paquet: tirables(donnees, R.mode, R.choisis)
-          .map((p) => ({ a: [...p.a, image(...p.a)], b: [...p.b, image(...p.b)], c: p.c })) });
-      } catch (err) { erreur = expliquer(err); dessiner(); return; }
+        await appeler("lancer", { p_code: S.code, p_jeton: S.jeton, p_paquet: R.mode === "duel"
+          ? R.tous.filter((a) => R.choisis.has(a)).map((a) => ({ g: a, p: EQUIPES.get(a).map(avecImage) }))
+          : tirables(donnees, R.mode, R.choisis).map((p) => ({ a: avecImage(p.a), b: avecImage(p.b), c: p.c })) });
+      } catch (err) { erreur = expliquer(err); dessiner(); scrollTo(0, 0); return; }
       relire();
     },
   };

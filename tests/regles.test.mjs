@@ -1,28 +1,55 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import donnees from "../docs/donnees.js";
-import { groupes, tirables, distribuer, points, equipes, distribuerDuel, simple } from "../docs/regles.js";
+import { groupes, tirables, distribuer, points, pointsDuo, pareil, nbImposteurs, simple, equipes, distribuerDuel, MAX_JOUEURS } from "../docs/regles.js";
 
-for (const mode of ["personnage", "lieu"]) for (const regle of ["ignore", "sait", "sans"]) for (const nb of [3, 5, 8])
-  test(`${mode} ${regle} ${nb} joueurs : un seul imposteur, cartes cohérentes`, () => {
-    const paquet = tirables(donnees, mode, new Set(groupes(donnees, mode)));
-    const vus = Array(nb).fill(0);
-    const sortis = new Set();
-    for (let manche = 1; manche <= paquet.length; manche++) {
-      const d = distribuer({ paquet, graine: "g" + nb, manche, nb, mode, regle });
-      const autres = d.cartes.filter((_, i) => i !== d.imposteur);
-      assert.ok(autres.every((c) => c.mot === d.commun && !c.averti));
-      const moi = d.cartes[d.imposteur];
-      assert.equal(moi.mot === null, regle === "sans");
-      assert.notDeepEqual(moi.mot, d.commun);
-      assert.equal(moi.averti, regle !== "ignore");
-      if (regle === "sans") assert.notEqual(d.ordre[0], d.imposteur);
-      assert.equal(new Set(d.ordre).size, nb);
-      vus[d.imposteur]++; sortis.add(d.paire);
+const paquetDe = (mode) => tirables(donnees, mode, new Set(groupes(donnees, mode)));
+
+test("nombre d'imposteurs : toujours largement minoritaires", () => {
+  assert.deepEqual([3, 4, 5, 6, 7, 11, 12, 16, 17, 20].map(nbImposteurs), [1, 1, 1, 1, 2, 2, 3, 3, 4, 4]);
+  for (let n = 3; n <= MAX_JOUEURS; n++) assert.ok(nbImposteurs(n) <= n / 3, "trop d'imposteurs à " + n);
+});
+
+for (const mode of ["personnage", "lieu"]) for (const regle of ["ignore", "sait", "sans"])
+  test(`${mode}, imposteur « ${regle} », de 3 à ${MAX_JOUEURS} joueurs : cartes cohérentes`, () => {
+    const paquet = paquetDe(mode);
+    for (let nb = 3; nb <= MAX_JOUEURS; nb++) {
+      const vus = Array(nb).fill(0), sortis = new Set();
+      for (let manche = 1; manche <= paquet.length; manche++) {
+        const d = distribuer({ paquet, graine: "g" + nb, manche, nb, mode, regle });
+        assert.equal(new Set(d.imposteurs).size, nbImposteurs(nb));
+        d.cartes.forEach((c, i) => {
+          const imposteur = d.imposteurs.includes(i);
+          assert.deepEqual(c.mot, imposteur ? d.autre : d.commun);
+          assert.equal(c.averti, imposteur && regle !== "ignore");
+        });
+        assert.equal(d.autre === null, regle === "sans");
+        assert.notDeepEqual(d.autre, d.commun);
+        if (regle === "sans") assert.ok(!d.imposteurs.includes(d.ordre[0]));
+        assert.equal(new Set(d.ordre).size, nb);
+        d.imposteurs.forEach((i) => vus[i]++); sortis.add(d.paire);
+      }
+      assert.equal(sortis.size, paquet.length, "aucune paire répétée avant la fin de la pioche");
+      if (nb < 8) assert.ok(vus.every((v) => v > (paquet.length * nbImposteurs(nb)) / nb / 2.5), `imposteurs mal répartis à ${nb} : ${vus}`);
     }
-    assert.equal(sortis.size, paquet.length, "aucune paire répétée avant la fin de la pioche");
-    if (nb === 3) assert.ok(vus.every((v) => v > paquet.length / 6), "imposteur réparti : " + vus);
   });
+
+test("à 2 : même carte ou deux cartes proches, une fois sur deux", () => {
+  for (const mode of ["personnage", "lieu"]) {
+    const paquet = paquetDe(mode);
+    let memes = 0;
+    for (let manche = 1; manche <= 400; manche++) {
+      const d = distribuer({ paquet, graine: "duo", manche, nb: 2, mode, regle: "sans" });
+      const [a, b] = d.cartes.map((c) => c.mot);
+      assert.equal(d.forme, "duo");
+      assert.equal(d.meme, a === b);
+      if (!d.meme) assert.deepEqual(new Set([a, b]), new Set([d.paire.a, d.paire.b]));
+      assert.ok(d.cartes.every((c) => c.mot && !c.averti));
+      memes += d.meme;
+    }
+    assert.ok(memes > 150 && memes < 250, `${memes} fois sur 400`);
+  }
+});
 
 test("un animé décoché ne sort jamais, même dans les paires entre animés", () => {
   const choisis = new Set(groupes(donnees, "personnage").filter((a) => a !== "Naruto"));
@@ -32,31 +59,48 @@ test("un animé décoché ne sort jamais, même dans les paires entre animés", 
 });
 
 test("points", () => {
-  assert.deepEqual(points({ nb: 3, imposteur: 1, demasque: true, devine: false }), [1, 0, 1]);
-  assert.deepEqual(points({ nb: 3, imposteur: 1, demasque: true, devine: true }), [0, 1, 0]);
-  assert.deepEqual(points({ nb: 3, imposteur: 1, demasque: false, devine: false }), [0, 2, 0]);
+  assert.deepEqual(points({ nb: 3, imposteurs: [1], demasques: [1], devines: [] }), [1, 0, 1]);
+  assert.deepEqual(points({ nb: 3, imposteurs: [1], demasques: [1], devines: [1] }), [0, 1, 0]);
+  assert.deepEqual(points({ nb: 3, imposteurs: [1], demasques: [], devines: [] }), [0, 2, 0]);
+  assert.deepEqual(points({ nb: 7, imposteurs: [0, 3], demasques: [3], devines: [] }), [2, 1, 1, 0, 1, 1, 1]);
+  assert.deepEqual(points({ nb: 7, imposteurs: [0, 3], demasques: [0, 3], devines: [0] }), [1, 1, 1, 0, 1, 1, 1]);
+  assert.deepEqual(pointsDuo({ meme: true, avis: [{ meme: true }, { meme: false, trouve: false }] }), [1, 0]);
+  assert.deepEqual(pointsDuo({ meme: false, avis: [{ meme: false, trouve: true }, { meme: false, trouve: false }] }), [2, 1]);
+});
+
+test("une réponse un peu différente est acceptée", () => {
+  for (const [a, b] of [["kakashi hatake", "Kakashi"], ["Todoroki", "Shoto Todoroki"], ["LIVAI", "Livaï"], ["l", "L"]]) assert.ok(pareil(a, b), a);
+  for (const [a, b] of [["", "Kakashi"], ["Gon", "Gojo"], ["Lig", "Light"], ["Light", "L"]]) assert.ok(!pareil(a, b), a);
 });
 
 test("chaque image pointe vers une source autorisée par la page", () => {
   for (const [nom, url] of Object.entries(donnees.images)) assert.match(url, /^https:\/\/(s4\.anilist\.co|raw\.githubusercontent\.com\/PokeAPI)\//, nom);
 });
 
-test("duel : deux personnages différents du même animé, chacun commence à son tour", () => {
-  const eq = equipes(donnees), animes = [...eq.keys()], vus = new Set();
+test(`plus fort que, de 2 à ${MAX_JOUEURS} joueurs : un personnage différent chacun, tous du même animé`, () => {
+  const eq = equipes(donnees), animes = [...eq.keys()];
   assert.ok(!eq.has("Entre animés"));
   for (const [g, noms] of Object.entries(donnees.duel)) assert.ok(noms.every((n) => eq.get(g).some((x) => x[0] === n)), g);
-  for (const [g, l] of eq) { assert.ok(l.length >= 4, g); assert.equal(new Set(l.map((x) => x[0])).size, l.length); }
-  for (let manche = 1; manche <= 300; manche++) {
-    const d = distribuerDuel({ equipes: eq, animes, graine: "x", manche });
-    assert.notEqual(d.caches[0][0], d.caches[1][0]);
-    assert.ok(d.caches.every((c) => c[1] === d.anime && d.persos.includes(c)));
-    assert.equal(d.premier, (manche - 1) % 2);
-    vus.add(d.anime);
-  }
-  assert.equal(vus.size, animes.length);
-});
-
-test("duel : deux personnages du même animé n'ont jamais le même nom simplifié (sinon on gagnerait à tort)", () => {
+  // Deux noms qui se simplifieraient pareil feraient trouver quelqu'un à tort.
   assert.equal(simple("Évoli"), simple("evoli "));
-  for (const [g, l] of equipes(donnees)) assert.equal(new Set(l.map((x) => simple(x[0])).filter(Boolean)).size, l.length, g);
+  for (const [g, l] of eq) { assert.ok(l.length >= 4, g); assert.equal(new Set(l.map((x) => simple(x[0])).filter(Boolean)).size, l.length, g); }
+  for (let nb = 2; nb <= MAX_JOUEURS; nb++) {
+    const vus = new Set();
+    for (let manche = 1; manche <= 60; manche++) {
+      const d = distribuerDuel({ equipes: eq, animes, graine: "x", manche, nb });
+      assert.equal(d.doubles, false);
+      assert.equal(d.caches.length, nb);
+      assert.equal(new Set(d.caches.map((c) => c[0])).size, nb);
+      assert.ok(d.persos.length >= nb + 2);
+      assert.ok(d.caches.every((c) => c[1] === d.anime && d.persos.includes(c)));
+      assert.equal(d.premier, (manche - 1) % nb);
+      vus.add(d.anime);
+    }
+    assert.equal(vus.size, animes.filter((a) => eq.get(a).length >= nb + 2).length);
+  }
+  // Un petit animé avec trop de joueurs : plusieurs peuvent recevoir le même personnage.
+  const petit = new Map([["Petit", eq.get("One Piece").slice(0, 6)]]);
+  const serre = distribuerDuel({ equipes: petit, animes: ["Petit"], graine: "x", manche: 1, nb: 15 });
+  assert.equal(serre.doubles, true);
+  assert.equal(serre.caches.length, 15);
 });

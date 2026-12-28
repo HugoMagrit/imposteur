@@ -1,20 +1,24 @@
 // Affichage et réglages partagés par le jeu sur un téléphone et le jeu en ligne.
-import donnees from "./donnees.js?v=38e20838";
-import { groupes, tirables, equipes } from "./regles.js?v=38e20838";
+import donnees from "./donnees.js?v=52462989";
+import { groupes, tirables, equipes, nbImposteurs } from "./regles.js?v=52462989";
 
 export const app = document.getElementById("app");
 export const h = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 export const lire = (k, defaut) => { try { return JSON.parse(localStorage.getItem("imposteur." + k)) ?? defaut; } catch { return defaut; } };
 export const garder = (k, v) => { try { localStorage.setItem("imposteur." + k, JSON.stringify(v)); } catch { /* navigation privée */ } };
 
+// Espaces insécables dans le texte (pas dans les balises ni les champs) : un « ? » ou un guillemet ne reste jamais seul à la ligne.
+const insecable = (html) => html.replace(/(<textarea[^>]*)?>[^<]+/g, (t, champ) => (champ ? t : t.replace(/ (?=[?!:;»])/g, "\u00a0").replace(/« /g, "«\u00a0")));
+
 let actions = {};
 // garde : même écran redessiné (partie en ligne), on conserve la saisie, le curseur et la position.
+// Un message en cours d'écriture dans la discussion est conservé dans tous les cas.
 export function afficher(html, gestes = {}, garde = false) {
-  const actif = document.activeElement?.id;
-  const champs = garde ? [...app.querySelectorAll("input[id], textarea[id]")].map((c) => [c.id, c.value, c.selectionStart, c.selectionEnd]) : [];
+  const actif = garde ? document.activeElement?.id : null;
+  const champs = [...app.querySelectorAll(garde ? "input[id], textarea[id]" : "#message")].map((c) => [c.id, c.value, c.selectionStart, c.selectionEnd]);
   const ouverts = garde ? [...app.querySelectorAll("details[open]")].map((d) => d.id) : [];
   const y = scrollY;
-  app.innerHTML = html;
+  app.innerHTML = insecable(html);
   actions = gestes;
   for (const [id, v, a, b] of champs) {
     const c = document.getElementById(id);
@@ -39,11 +43,31 @@ app.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && ev.target.dataset.entree) { ev.preventDefault(); actions[ev.target.dataset.entree]?.(); }
 });
 
+export const liste = (l) => (l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} et ${l.at(-1)}`);
+// « d'Alice », « de Hugo » ; « plus fort qu'Ace », « plus fort que Zoro »
+const voyelle = (nom) => /^[aeiouàâéèêëîïôöùûü]/i.test(nom);
+export const de = (nom) => (voyelle(nom) ? "d'" : "de ") + nom;
+export const que = (nom) => (voyelle(nom) ? "qu'" : "que ") + nom;
+
 export const TEXTES = {
-  personnage: { titre: "Personnage", le: "le personnage", ton: "Ton personnage", rien: "Tu n'as aucun personnage." },
-  lieu: { titre: "Lieu", le: "le lieu", ton: "Ton lieu", rien: "Tu n'as aucun lieu." },
-  duel: { titre: "Duel", le: "le personnage", ton: "Ton personnage", rien: "" },
+  personnage: { titre: "Personnage", le: "le personnage", ton: "Ton personnage", rien: "Tu n'as aucun personnage.", meme: "Le même personnage", differents: "Deux personnages différents" },
+  lieu: { titre: "Lieu", le: "le lieu", ton: "Ton lieu", rien: "Tu n'as aucun lieu.", meme: "Le même lieu", differents: "Deux lieux différents" },
+  duel: { titre: "Plus fort que", le: "le personnage", ton: "Ton personnage", rien: "" },
 };
+export const DESCRIPTIONS = {
+  personnage: "Tout le monde a le même, sauf l'imposteur. Dites un mot chacun et trouvez l'intrus.",
+  lieu: "L'imposteur ne sait pas où vous êtes. Posez-vous des questions pour le coincer.",
+  duel: "Vos personnages secrets viennent du même animé. Chacun son tour, on choisit un personnage et les autres disent si le leur est plus fort ou moins fort.",
+};
+// Comment le mode se joue à n joueurs, en une ou deux phrases.
+export function resume(mode, n, enLigne) {
+  if (n < 2) return "";
+  if (mode === "duel") return n === 2 ? "À 2 : le premier qui tombe sur le personnage de l'autre gagne."
+    : `À ${n} : tomber sur le personnage de quelqu'un rapporte 1 point. Le dernier que personne n'a trouvé en gagne 1 aussi.`;
+  if (n === 2) return `À 2 : vous avez soit ${mode === "lieu" ? "le même lieu, soit deux lieux proches" : "le même personnage, soit deux personnages proches"}. À la fin, chacun dit ce qu'il en pense.`;
+  const k = nbImposteurs(n);
+  return `À ${n} : ${k} imposteur${k > 1 ? "s" : ""}.${enLigne && n > 4 ? " Vous écrivez par petits groupes, en même temps." : ""}`;
+}
 export const EQUIPES = equipes(donnees);
 export const REGLES = {
   personnage: [
@@ -63,7 +87,7 @@ export const image = (nom, anime) => donnees.images[nom + "|" + anime] ?? "";
 // Nom, animé et image d'une carte. Sans image (ou si elle ne charge pas), le nom suffit.
 export function fiche(mot, balise = "b") {
   const url = mot[2] ?? image(mot[0], mot[1]);
-  return `${url ? `<img src="${h(url)}" alt="" referrerpolicy="no-referrer">` : ""}<span class="nom"><${balise}>${h(mot[0])}</${balise}><i>${h(mot[1])}</i></span>`;
+  return `${url ? `<img src="${h(url)}" alt="" referrerpolicy="no-referrer">` : ""}<span class="nom"><${balise}${/[^\s-]{11}/.test(mot[0]) ? ' class="long"' : ""}>${h(mot[0])}</${balise}><i>${h(mot[1])}</i></span>`;
 }
 addEventListener("error", (ev) => { if (ev.target.tagName === "IMG") ev.target.remove(); }, true);
 
@@ -82,7 +106,7 @@ export const choixAnimes = (R) => `<section><h2>Animés</h2>
   <p class="outils"><button class="lien" data-a="tout">Tout cocher</button><button class="lien" data-a="rien">Tout décocher</button></p>
   <div class="choix">${R.tous.map((a) => `<label><input type="checkbox" data-c="anime" value="${h(a)}" ${R.choisis.has(a) ? "checked" : ""}><span>${h(a)}</span></label>`).join("")}</div>
   <p id="compte" role="status">${texteCompte(R)}</p></section>`;
-export const choixRegle = (R) => (R.mode === "duel" ? "" : `<section><h2>L'imposteur</h2>
+export const choixRegle = (R, n) => (R.mode === "duel" ? "" : `<section><h2>L'imposteur${n < 3 ? ", à partir de 3 joueurs" : ""}</h2>
   <div class="regles">${REGLES[R.mode].map(([v, t]) => `<label><input type="radio" name="regle" data-c="regle" value="${v}" ${R.regle === v ? "checked" : ""}><span>${t}</span></label>`).join("")}</div></section>`);
 // Gestes des deux blocs ci-dessus ; apres() est appelé à chaque changement.
 export const gestesReglages = (R, apres) => {
@@ -91,3 +115,20 @@ export const gestesReglages = (R, apres) => {
   return { anime: (v, c) => { c.checked ? R.choisis.add(v) : R.choisis.delete(v); maj(); }, tout: () => cocher(true), rien: () => cocher(false),
     regle: (v) => { R.regle = v; apres(); } };
 };
+
+export const carteImposteur = (k, T, mot) => `<em>${k > 1 ? `Tu es l'un des ${k} imposteurs` : "Tu es l'imposteur"}</em>${mot ? fiche(mot) : `<i>${T.rien} Bluffe, observe, et devine celui des autres.</i>`}`;
+
+// À 2 joueurs : même carte ou pas ? choix vaut true, false ou null (pas encore répondu).
+export const formulaireAvis = (mode, autre, choix) => {
+  const T = TEXTES[mode];
+  const bouton = (valeur, texte) => `<button class="gros ${choix === valeur ? "" : "creux"}" data-a="avis" data-v="${valeur}" aria-pressed="${choix === valeur}">${texte}</button>`;
+  return `<div class="votes">${bouton(true, T.meme)}${bouton(false, T.differents)}</div>
+    ${choix === false ? `<div class="saisie"><label for="essai">${T.le[0].toUpperCase() + T.le.slice(1)} ${de(autre)}, d'après toi (1 point de plus si c'est ça)</label>
+      <input id="essai" maxlength="60" placeholder="Facultatif" autocomplete="off" data-entree="valider"></div>` : ""}
+    <button class="gros" data-a="valider" ${choix === null ? "disabled" : ""}>Valider</button>`;
+};
+
+// À 2 joueurs, fin de manche : ce que chacun avait répondu. joueurs : { nom, avis, accepter (bouton éventuel) }
+export const bilanDuo = (meme, joueurs) => `<ul class="bilan">${joueurs.map(({ nom, avis: a, accepter }) => `<li><p><strong>${nom}</strong> ${!a ? "n'a pas répondu." : a.meme === meme ? "a raison." : "a tort."}${a?.essai ? ` Sa réponse : « ${h(a.essai)} »${a.trouve ? ", trouvé." : "."}` : ""}</p>${accepter ?? ""}</li>`).join("")}</ul>`;
+
+export const pointsCommuns = (c) => (c ? `<p>Leurs points communs : ${h(c)}.</p>` : "");

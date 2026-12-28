@@ -1,14 +1,17 @@
-import donnees from "./donnees.js?v=38e20838";
-import { hasard, melanger, tirables, cle, distribuer, distribuerDuel, points, simple } from "./regles.js?v=38e20838";
-import { app, h, lire, garder, afficher, TEXTES, fiche, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages, EQUIPES } from "./commun.js?v=38e20838";
-import { REGLE_DUEL, de, bandeau, savoir, annonce, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquer, montrerChoix, devoiles } from "./duel.js?v=38e20838";
-import { creer, rejoindre, reprendre } from "./salle.js?v=38e20838";
+import donnees from "./donnees.js?v=52462989";
+import { hasard, melanger, tirables, cle, distribuer, distribuerDuel, points, pointsDuo, pareil, simple, MAX_JOUEURS } from "./regles.js?v=52462989";
+import { app, h, lire, garder, afficher, liste, de, TEXTES, DESCRIPTIONS, resume, fiche, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages,
+  carteImposteur, formulaireAvis, bilanDuo, pointsCommuns, EQUIPES } from "./commun.js?v=52462989";
+import { bandeau, savoir, annonce, decouverte, choixCible, dejaDits, ecartes, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquerGrille, montrerChoix, devoiles } from "./duel.js?v=52462989";
+import { creer, rejoindre, reprendre } from "./salle.js?v=52462989";
 
 const graineNeuve = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (o) => o.toString(36)).join("");
 
 let reglages = null; // écran de préparation
 let partie = null;   // partie en cours
 let e = null;        // état de la manche
+const nom = (i) => h(partie.noms[i]);
+const tousLes = () => partie.noms.map((_, i) => i);
 
 /* ---------- Accueil ---------- */
 
@@ -29,16 +32,14 @@ export function accueil(message = "") {
 function choisirMode() {
   afficher(`<button class="lien" data-a="retour">Retour</button><h1>À quoi jouez-vous ?</h1>
     <div class="cases">
-      <button class="case" data-a="mode" data-v="personnage"><strong>Personnage</strong><span>Tout le monde a le même, sauf un. Dites un mot chacun, trouvez l'intrus.</span></button>
-      <button class="case" data-a="mode" data-v="lieu"><strong>Lieu</strong><span>L'imposteur ne sait pas où vous êtes. Posez-vous des questions pour le coincer.</span></button>
-      <button class="case" data-a="mode" data-v="duel"><strong>Duel</strong><span>À deux. ${REGLE_DUEL}</span></button>
+      ${["personnage", "lieu", "duel"].map((m) => `<button class="case" data-a="mode" data-v="${m}"><strong>${TEXTES[m].titre}</strong><span>${DESCRIPTIONS[m]}</span></button>`).join("")}
     </div>`, { retour: () => accueil(), mode: preparer });
 }
 
 /* ---------- Préparation ---------- */
 
 function preparer(mode) {
-  reglages = { ...reglagesDe(mode), noms: mode === "duel" ? lire("noms.duel", ["", ""]) : lire("noms", ["", "", ""]) };
+  reglages = { ...reglagesDe(mode), noms: lire("noms", ["", "", ""]) };
   ecranPreparation();
 }
 
@@ -51,10 +52,11 @@ function ecranPreparation() {
     <h1>${TEXTES[R.mode].titre}</h1>
     <section><h2>Joueurs</h2>
       <ol class="joueurs">${R.noms.map((n, i) => `<li><input data-i="nom" data-v="${i}" value="${h(n)}" maxlength="16" placeholder="Joueur ${i + 1}" aria-label="Nom du joueur ${i + 1}" autocomplete="off">
-        ${R.noms.length > 3 ? `<button class="lien" data-a="retirer" data-v="${i}" aria-label="Retirer le joueur ${i + 1}">Retirer</button>` : ""}</li>`).join("")}</ol>
-      ${R.mode !== "duel" && R.noms.length < 8 ? `<button class="lien" data-a="ajouter">Ajouter un joueur</button>` : ""}
+        ${R.noms.length > 2 ? `<button class="lien" data-a="retirer" data-v="${i}" aria-label="Retirer le joueur ${i + 1}">Retirer</button>` : ""}</li>`).join("")}</ol>
+      ${R.noms.length < MAX_JOUEURS ? `<button class="lien" data-a="ajouter">Ajouter un joueur</button>` : ""}
+      <p class="note" role="status">${resume(R.mode, R.noms.length, false)}</p>
     </section>
-    ${choixAnimes(R)}${choixRegle(R)}
+    ${choixAnimes(R)}${R.noms.length > 2 ? choixRegle(R, R.noms.length) : ""}
     <button class="gros" data-a="lancer">Commencer</button>`, {
     ...gestesReglages(R, maj),
     retour: choisirMode,
@@ -68,7 +70,7 @@ function ecranPreparation() {
 
 function lancer() {
   const R = reglages;
-  garder(R.mode === "duel" ? "noms.duel" : "noms", R.noms);
+  garder("noms", R.noms);
   garderReglages(R);
   const pris = new Set();
   const noms = R.noms.map((n, i) => {
@@ -95,14 +97,15 @@ function paquet() {
 
 function commencer(manche) {
   partie.manche = manche;
+  const nb = partie.noms.length, commun = { graine: partie.graine, manche, nb };
   if (partie.mode === "duel") {
-    const d = distribuerDuel({ equipes: EQUIPES, animes: partie.animes, graine: partie.graine, manche });
-    e = { ...d, cartes: d.caches.map((mot) => ({ mot, averti: false })), tour: d.premier, dits: [[], []], barres: [new Set(), new Set()], choix: null, question: null };
-    return passer(0);
+    const d = distribuerDuel({ equipes: EQUIPES, animes: partie.animes, ...commun });
+    e = { ...d, cartes: d.caches.map((mot) => ({ mot, averti: false })), qui: d.premier, rang: 0, dits: [], trouves: new Map(), barres: {}, cible: null, choix: null, question: null };
+  } else {
+    e = { ...distribuer({ paquet: paquet(), mode: partie.mode, regle: partie.regle, ...commun }),
+      tour: 0, dits: partie.noms.map(() => []), idees: melanger(donnees.questions, hasard(partie.graine + "q" + manche)), idee: 0 };
+    garder("vues", [...lire("vues", []).filter((k) => k !== cle(e.paire)), cle(e.paire)].slice(-150));
   }
-  e = { ...distribuer({ paquet: paquet(), graine: partie.graine, manche, nb: partie.noms.length, mode: partie.mode, regle: partie.regle }),
-    tour: 0, dits: partie.noms.map(() => []), idees: melanger(donnees.questions, hasard(partie.graine + "q" + manche)), idee: 0 };
-  garder("vues", [...lire("vues", []).filter((k) => k !== cle(e.paire)), cle(e.paire)].slice(-150));
   passer(0);
 }
 
@@ -110,10 +113,7 @@ function commencer(manche) {
 
 function carte(i) {
   const { mot, averti } = e.cartes[i];
-  const T = TEXTES[partie.mode];
-  const dessous = averti
-    ? `<em>Tu es l'imposteur</em>${mot ? fiche(mot) : `<i>${T.rien} Bluffe, écoute, et devine celui des autres.</i>`}`
-    : fiche(mot);
+  const dessous = averti ? carteImposteur(e.imposteurs.length, TEXTES[partie.mode], mot) : fiche(mot);
   return `<button class="carte" id="carte" aria-label="Carte secrète : maintiens appuyé pour la voir">
     <span class="dessus">Maintiens appuyé pour voir</span><span class="dessous" hidden>${dessous}</span></button>`;
 }
@@ -137,104 +137,63 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) app.q
 const entete = () => `<p class="manche"><span>Manche ${partie.manche}</span><button class="lien" data-a="quitter">Quitter</button></p>`;
 const quitter = () => { if (confirm("Quitter la partie ?")) accueil(); };
 
+const marquer = (gains) => gains.forEach((p, i) => (partie.scores[i] += p));
+const scores = () => `<h2>Scores</h2><ol class="scores">${tousLes().sort((a, b) => partie.scores[b] - partie.scores[a]).map((i) => `<li><span>${nom(i)}</span><b>${partie.scores[i]}</b></li>`).join("")}</ol>
+  <button class="gros" data-a="suivante">Manche suivante</button>`;
+const suivante = () => commencer(partie.manche + 1);
+
 function passer(i) {
-  const nom = partie.noms[i], suite = partie.noms[i + 1];
+  const suite = i + 1 < partie.noms.length;
   afficher(`${entete()}
-    <h1>${h(nom)}, à toi</h1>
+    <h1>${nom(i)}, à toi</h1>
     <p>Prends le téléphone et regarde ta carte sans la montrer.</p>
     ${carte(i)}
-    <button class="gros" data-a="suite" disabled>${suite ? `Passer à ${h(suite)}` : "Commencer la manche"}</button>`,
+    <button class="gros" data-a="suite" disabled>${suite ? `Passer à ${nom(i + 1)}` : "Commencer la manche"}</button>`,
   { suite: () => (suite ? passer(i + 1) : table()), quitter });
   brancherCarte(() => { app.querySelector("[data-a=suite]").disabled = false; });
 }
 
 function revoir(i) {
-  afficher(`${entete()}<h1>Carte ${de(h(partie.noms[i]))}</h1><p>Seulement ${h(partie.noms[i])} regarde l'écran.</p>${carte(i)}
-    <button class="gros" data-a="retour">Reprendre la manche</button>`, { retour: table, quitter });
+  afficher(`${entete()}<h1>Carte ${de(nom(i))}</h1><p>Seulement ${nom(i)} regarde l'écran.</p>${carte(i)}
+    <button class="gros" data-a="retour">Reprendre la manche</button>`, { retour: () => table(), quitter });
   brancherCarte();
 }
 
-/* ---------- Duel sur un seul téléphone ---------- */
-
-function tableDuel() {
-  const qui = e.tour % 2, autre = 1 - qui;
-  const noms = partie.noms.map(h), barres = e.barres[qui];
-  const communs = { quitter, revoir: (i) => revoir(+i) };
-  const carteDe = (i, texte) => `<button class="lien" data-a="revoir" data-v="${i}">${texte}</button>`;
-  if (e.question) {
-    return afficher(`${entete()}${bandeau(noms, autre, true)}<h1>${noms[qui]} a choisi ${h(e.question)}</h1>
-      <p>${noms[autre]}, dis si ton personnage est plus fort ou moins fort.</p>
-      ${proposee(e.persos, e.question)}${barreReponse(e.question)}
-      <p class="outils">${carteDe(autre, "Revoir ma carte")}<button class="lien" data-a="annuler">Changer de personnage</button></p>`, {
-      ...communs,
-      annuler: () => { e.question = null; tableDuel(); },
-      rep: (rep) => { e.dits[autre].push({ nom: e.question, rep }); e.tour++; e.question = e.choix = null; tableDuel(); },
-    });
-  }
-  const proposer = (nom) => {
-    if (!nom) return;
-    if (simple(nom) === simple(e.caches[autre][0])) { partie.scores[qui]++; return finDuel(qui); }
-    e.question = nom; tableDuel();
-  };
-  const marque = () => marquer(e.choix, barres);
-  afficher(`${entete()}${bandeau(noms, qui, false)}${annonce(noms[qui], e.dits[qui].at(-1))}
-    <h1>${noms[qui]}, choisis un personnage</h1>
-    <p>Animé : <strong>${h(e.anime)}</strong>.${e.dits[autre].length ? "" : ` ${noms[autre]} dira si le sien est plus fort ou moins fort. Si c'est justement le sien, tu gagnes.`}</p>
-    ${savoir(`Le personnage ${de(noms[autre])} est`, e.dits[autre])}
-    ${grille(e.persos, "choisir", new Set(e.dits[autre].map((d) => d.nom)))}${autreNom}
-    <p class="outils">${[qui, autre].map((i) => carteDe(i, `Carte ${de(noms[i])}`)).join("")}</p>${barreChoix}`, {
-    ...communs,
-    choisir: (n) => { e.choix = e.choix === n ? null : n; marque(); montrerChoix(); },
-    barrer: (n) => { barres.delete(n) || barres.add(n); e.choix = null; marque(); },
-    proposer: () => proposer(e.choix),
-    proposerAutre: () => proposer(nomSaisi(e.persos)),
-  });
-  marque();
-}
-
-function finDuel(gagnant) {
-  afficher(`${entete()}<h1>${h(partie.noms[gagnant])} a gagné</h1>
-    <p class="verdict">Le personnage ${de(h(partie.noms[1 - gagnant]))} était bien <strong>${h(e.caches[1 - gagnant][0])}</strong>.</p>
-    ${devoiles(partie.noms.map((n, i) => [`${h(n)} avait`, e.caches[i]]))}
-    <h2>Scores</h2><ol class="scores">${partie.noms.map((n, i) => `<li><span>${h(n)}</span><b>${partie.scores[i]}</b></li>`).join("")}</ol>
-    <button class="gros" data-a="suivante">Manche suivante</button>`, { quitter, suivante: () => commencer(partie.manche + 1) });
-}
-
-/* ---------- Manche sur un seul téléphone ---------- */
+/* ---------- Personnage et Lieu ---------- */
 
 function tableau() {
-  return `<div class="tableau">${e.ordre.map((i) => `<div><h3>${h(partie.noms[i])}</h3>
+  return `<div class="tableau">${e.ordre.map((i) => `<div><h3>${nom(i)}</h3>
     <ul>${e.dits[i].map((d) => d.rep === undefined ? `<li>${h(d.mot)}</li>` : `<li>${h(d.mot)} <mark class="${d.rep ? "oui" : "non"}">${d.rep ? "Oui" : "Non"}</mark></li>`).join("")}</ul>
     <button class="lien" data-a="revoir" data-v="${i}">Revoir sa carte</button></div>`).join("")}</div>`;
 }
 
 function table() {
-  if (partie.mode === "duel") return tableDuel();
-  const nb = partie.noms.length;
-  const qui = e.ordre[e.tour % nb];
-  const communs = { quitter, revoir: (i) => revoir(+i), voter: vote };
-  const bas = `${tableau()}<div class="actions"><button class="gros creux" data-a="voter">Passer au vote</button></div>`;
+  if (e.forme === "duel") return tableDuel();
+  const duo = e.forme === "duo";
+  const qui = e.ordre[e.tour % e.ordre.length];
+  const communs = { quitter, revoir: (i) => revoir(+i), voter: () => (duo ? avis(0, []) : vote()) };
+  const bas = `${tableau()}<div class="actions"><button class="gros creux" data-a="voter">${duo ? "Même carte, ou pas ?" : "Passer au vote"}</button></div>`;
   if (partie.mode === "personnage") {
     const dire = () => {
       const mot = app.querySelector("#mot").value.trim();
       if (mot) e.dits[qui].push({ mot });
       e.tour++; table();
     };
-    afficher(`${entete()}<h1>${h(partie.noms[qui])}, dis un mot</h1>
-      <p>Assez précis pour rassurer, assez vague pour ne rien donner à l'imposteur.</p>
-      <div class="saisie"><input id="mot" data-entree="dire" maxlength="40" placeholder="Noter le mot (facultatif)" aria-label="Mot de ${h(partie.noms[qui])}" autocomplete="off">
+    afficher(`${entete()}<h1>${nom(qui)}, dis un mot</h1>
+      <p>${duo ? "Assez précis pour comparer, assez vague pour ne pas donner ton personnage." : "Assez précis pour rassurer, assez vague pour ne rien donner à l'imposteur."}</p>
+      <div class="saisie"><input id="mot" data-entree="dire" maxlength="40" placeholder="Noter le mot (facultatif)" aria-label="Mot de ${nom(qui)}" autocomplete="off">
       <button class="gros" data-a="dire">Suivant</button></div>${bas}`, { ...communs, dire });
     return;
   }
-  const autres = partie.noms.map((_, i) => i).filter((i) => i !== qui);
+  const autres = tousLes().filter((i) => i !== qui);
   if (!autres.includes(e.cible)) e.cible = autres.reduce((a, b) => (e.dits[b].length < e.dits[a].length ? b : a));
   const repondre = (v) => {
     const mot = app.querySelector("#question").value.trim() || "Question libre";
     e.dits[e.cible].push({ mot, rep: v === "oui" });
     e.tour++; e.idee++; e.cible = null; table();
   };
-  afficher(`${entete()}<h1>${h(partie.noms[qui])} pose une question</h1>
-    <div class="choix" role="radiogroup" aria-label="À qui ?">${autres.map((i) => `<label><input type="radio" name="cible" data-c="cible" value="${i}" ${i === e.cible ? "checked" : ""}><span>à ${h(partie.noms[i])}</span></label>`).join("")}</div>
+  afficher(`${entete()}<h1>${nom(qui)} pose une question${duo ? ` à ${nom(autres[0])}` : ""}</h1>
+    ${duo ? "" : `<div class="choix" role="radiogroup" aria-label="À qui ?">${autres.map((i) => `<label><input type="radio" name="cible" data-c="cible" value="${i}" ${i === e.cible ? "checked" : ""}><span>à ${nom(i)}</span></label>`).join("")}</div>`}
     <div class="saisie"><textarea id="question" rows="2" maxlength="120" aria-label="Question">${h(e.idees[e.idee % e.idees.length])}</textarea>
     <button class="lien" data-a="idee">Autre idée de question</button></div>
     <div class="ouinon"><button class="gros" data-a="rep" data-v="oui">Oui</button><button class="gros" data-a="rep" data-v="non">Non</button></div>${bas}`,
@@ -242,43 +201,153 @@ function table() {
     idee: () => { e.idee++; app.querySelector("#question").value = e.idees[e.idee % e.idees.length]; } });
 }
 
+/* ---------- À 2 : même carte, ou pas ? ---------- */
+
+function avis(i, donnes) {
+  const autre = 1 - i;
+  let choix = null;
+  const dessiner = (garde) => afficher(`${entete()}<h1>${nom(i)}, réponds en secret</h1><p>${nom(autre)} ne regarde pas l'écran.</p>
+    ${formulaireAvis(partie.mode, nom(autre), choix)}${i === 0 ? `<button class="lien" data-a="retour">Reprendre la manche</button>` : ""}`, {
+    quitter, retour: () => table(),
+    avis: (v) => { choix = v === "true"; dessiner(true); },
+    valider: () => {
+      const essai = choix ? "" : app.querySelector("#essai").value.trim();
+      const suite = [...donnes, { meme: choix, essai, trouve: !choix && !e.meme && pareil(essai, e.cartes[autre].mot[0]) }];
+      if (i === 0) return avis(1, suite);
+      marquer(pointsDuo({ meme: e.meme, avis: suite }));
+      resultatDuo(suite);
+    },
+  }, garde);
+  dessiner(false);
+}
+
+function resultatDuo(donnes, garde = false) {
+  const T = TEXTES[partie.mode];
+  afficher(`${entete()}<h1>${e.meme ? T.meme : T.differents}</h1>
+    ${bilanDuo(e.meme, donnes.map((a, i) => ({ nom: nom(i), avis: a,
+      accepter: !e.meme && a.essai && !a.trouve ? `<button class="lien" data-a="accepter" data-v="${i}">Accepter quand même sa réponse</button>` : "" })))}
+    ${devoiles(e.meme ? [{ titre: "Vous aviez", mot: e.cartes[0].mot }] : e.cartes.map((c, i) => ({ titre: `${nom(i)} avait`, mot: c.mot })))}
+    ${!e.meme && partie.mode === "personnage" ? pointsCommuns(e.paire.c) : ""}${scores()}`, {
+    quitter, suivante, accepter: (i) => { donnes[i].trouve = true; partie.scores[i]++; resultatDuo(donnes, true); } }, garde);
+}
+
+/* ---------- À partir de 3 : trouver les imposteurs ---------- */
+
 function vote() {
-  afficher(`${entete()}<h1>Qui est l'imposteur ?</h1>
-    <p>Comptez jusqu'à trois et pointez quelqu'un du doigt. Choisissez ici celui qui a le plus de voix.</p>
-    <div class="actions">${partie.noms.map((n, i) => `<button class="gros" data-a="accuse" data-v="${i}">${h(n)}</button>`).join("")}
-      <button class="gros creux" data-a="accuse" data-v="-1">Égalité, personne</button></div>
-    <button class="lien" data-a="retour">Reprendre la manche</button>`,
-  { quitter, retour: table, accuse: (v) => verdict(+v) });
+  const k = e.imposteurs.length;
+  if (k === 1) {
+    return afficher(`${entete()}<h1>Qui est l'imposteur ?</h1>
+      <p>Comptez jusqu'à trois et pointez quelqu'un du doigt. Choisissez ici celui qui a le plus de voix.</p>
+      <div class="actions">${tousLes().map((i) => `<button class="gros" data-a="accuse" data-v="${i}">${nom(i)}</button>`).join("")}
+        <button class="gros creux" data-a="accuse" data-v="">Égalité, personne</button></div>
+      <button class="lien" data-a="retour">Reprendre la manche</button>`,
+    { quitter, retour: () => table(), accuse: (v) => verdict(v === "" ? [] : [+v]) });
+  }
+  const accuses = new Set();
+  const dessiner = (garde) => afficher(`${entete()}<h1>Qui sont les ${k} imposteurs ?</h1>
+    <p>Chacun désigne ${k} joueurs. Choisissez ici les ${k} qui ont le plus de voix, ou moins en cas d'égalité.</p>
+    <div class="noms">${tousLes().map((i) => `<button class="gros ${accuses.has(i) ? "" : "creux"}" data-a="accuse" data-v="${i}" aria-pressed="${accuses.has(i)}">${nom(i)}</button>`).join("")}</div>
+    <button class="gros" data-a="valider">${accuses.size ? `Accuser ${liste([...accuses].map(nom))}` : "N'accuser personne"}</button>
+    <button class="lien" data-a="retour">Reprendre la manche</button>`, {
+    quitter, retour: () => table(), valider: () => verdict([...accuses]),
+    accuse: (v) => { if (!accuses.delete(+v) && accuses.size < k) accuses.add(+v); dessiner(true); },
+  }, garde);
+  dessiner(false);
 }
 
-function verdict(accuse) {
-  const nom = h(partie.noms[e.imposteur]);
-  if (accuse !== e.imposteur) return resultat(false);
-  afficher(`${entete()}<h1>Démasqué</h1>
-    <p class="verdict"><strong>${nom}</strong> était l'imposteur.</p>
-    <p>Dernière chance pour ${nom} : annonce à voix haute ${TEXTES[partie.mode].le} des autres.</p>
-    <button class="gros" data-a="voir">Voir la réponse</button>`, { quitter, voir: () => resultat(true) });
+function verdict(accuses) {
+  const pris = accuses.filter((i) => e.imposteurs.includes(i)), innocents = accuses.filter((i) => !e.imposteurs.includes(i));
+  if (!pris.length) return resultat([]);
+  const seul = pris.length === 1;
+  afficher(`${entete()}<h1>${seul ? "Démasqué" : "Démasqués"}</h1>
+    <p class="verdict"><strong>${liste(pris.map(nom))}</strong> ${seul ? (e.imposteurs.length > 1 ? "était un imposteur" : "était l'imposteur") : "étaient imposteurs"}.${innocents.length ? ` Mais pas ${liste(innocents.map(nom))}.` : ""}</p>
+    <p>Dernière chance : ${seul ? `${nom(pris[0])}, annonce à voix haute` : "comptez jusqu'à trois et annoncez en même temps"} ${TEXTES[partie.mode].le} des autres.</p>
+    <button class="gros" data-a="voir">Voir la réponse</button>`, { quitter, voir: () => resultat(pris) });
 }
 
-const reponse = () => `<dl class="reponse"><div><dt>Les autres avaient</dt><dd>${fiche(e.commun)}</dd></div>
-  <div class="impo"><dt>${h(partie.noms[e.imposteur])} avait</dt><dd>${e.autre ? fiche(e.autre) : "<b>Rien</b>"}</dd></div></dl>
-  ${partie.mode === "personnage" && e.autre && e.paire.c ? `<p>Leurs points communs : ${h(e.paire.c)}.</p>` : ""}`;
-
-function resultat(demasque) {
-  const nom = h(partie.noms[e.imposteur]);
-  const finir = (devine) => {
-    points({ nb: partie.noms.length, imposteur: e.imposteur, demasque, devine }).forEach((p, i) => (partie.scores[i] += p));
+function resultat(demasques) {
+  const k = e.imposteurs.length, libres = e.imposteurs.filter((i) => !demasques.includes(i));
+  const restants = [...demasques], devines = [];
+  const suite = () => {
     const zone = app.querySelector("#fin");
-    const classement = partie.noms.map((n, i) => [n, partie.scores[i]]).sort((a, b) => b[1] - a[1]);
-    zone.innerHTML = `<h2>Scores</h2><ol class="scores">${classement.map(([n, s]) => `<li><span>${h(n)}</span><b>${s}</b></li>`).join("")}</ol>
-      <button class="gros" data-a="suivante">Manche suivante</button>`;
+    if (restants.length) {
+      zone.innerHTML = `<h2>${nom(restants[0])} avait trouvé ?</h2><div class="ouinon"><button class="gros" data-a="devine" data-v="oui">Oui</button><button class="gros" data-a="devine" data-v="non">Non</button></div>`;
+      return;
+    }
+    marquer(points({ nb: partie.noms.length, imposteurs: e.imposteurs, demasques, devines }));
+    zone.innerHTML = scores();
   };
-  afficher(`${entete()}<h1>${demasque ? "La réponse" : "L'imposteur s'échappe"}</h1>
-    ${demasque ? "" : `<p class="verdict">C'était <strong>${nom}</strong>.</p>`}
-    ${reponse()}
-    <div id="fin">${demasque ? `<h2>${nom} avait trouvé ?</h2><div class="ouinon"><button class="gros" data-a="devine" data-v="oui">Oui</button><button class="gros" data-a="devine" data-v="non">Non</button></div>` : ""}</div>`,
-  { quitter, devine: (v) => finir(v === "oui"), suivante: () => commencer(partie.manche + 1) });
-  if (!demasque) finir(false);
+  afficher(`${entete()}<h1>${demasques.length ? "La réponse" : k > 1 ? "Les imposteurs s'échappent" : "L'imposteur s'échappe"}</h1>
+    ${libres.length ? `<p class="verdict">${demasques.length ? `<strong>${liste(libres.map(nom))}</strong> ${libres.length > 1 ? "s'échappent" : "s'échappe"}.` : `C'${libres.length > 1 ? "étaient" : "était"} <strong>${liste(libres.map(nom))}</strong>.`}</p>` : ""}
+    ${devoiles([{ titre: "Les autres avaient", mot: e.commun }, { titre: k > 1 ? "Les imposteurs avaient" : `${nom(e.imposteurs[0])} avait`, mot: e.autre, fort: true }])}
+    ${partie.mode === "personnage" && e.autre ? pointsCommuns(e.paire.c) : ""}<div id="fin"></div>`,
+  { quitter, suivante, devine: (v) => { const i = restants.shift(); if (v === "oui") devines.push(i); suite(); } });
+  suite();
+}
+
+/* ---------- Plus fort que ---------- */
+
+function tableDuel() {
+  const deux = partie.noms.length === 2, qui = e.qui, suivant = (qui + 1) % partie.noms.length;
+  const noms = tousLes().map(nom), cibles = tousLes().filter((i) => i !== qui && !e.trouves.has(i));
+  if (!cibles.includes(e.cible)) e.cible = cibles.find((i) => i > qui) ?? cibles[0];
+  const sur = (i) => e.dits.filter((d) => d.a === i);
+  const noter = (a, x, rep) => e.dits.push({ rang: e.rang, de: qui, a, nom: x, rep });
+  const revoirCartes = deux ? `<p class="outils">${[qui, cibles[0]].map((i) => `<button class="lien" data-a="revoir" data-v="${i}">Carte ${de(noms[i])}</button>`).join("")}</p>`
+    : `<details id="cartes"><summary>Revoir une carte</summary><div class="noms">${noms.map((n, i) => `<button class="gros creux" data-a="revoir" data-v="${i}">${n}</button>`).join("")}</div></details>`;
+  const communs = { quitter, revoir: (i) => revoir(+i) };
+
+  if (e.question) {
+    const q = e.question, trouves = e.dits.filter((d) => d.rang === e.rang && d.rep === "trouve").map((d) => d.a);
+    const valider = () => { for (const i of cibles) noter(i, q.nom, q.reponses.get(i)); e.qui = suivant; e.rang++; e.choix = e.question = null; tableDuel(); };
+    return afficher(`${entete()}${bandeau(noms, cibles, true, -1, suivant)}<h1>${noms[qui]} a choisi ${h(q.nom)}</h1>${decouverte(trouves, -1, nom)}
+      ${cibles.length === 1 ? `<p>${noms[cibles[0]]}, dis si ton personnage est plus fort ou moins fort.</p>${proposee(e.persos, q.nom)}${barreReponse(q.nom)}`
+      : `<p>${liste(cibles.map((i) => noms[i]))}, dites si votre personnage est plus fort ou moins fort.</p>${proposee(e.persos, q.nom)}
+        <div class="rangees">${cibles.map((i) => `<div role="radiogroup" aria-label="Réponse ${de(noms[i])}"><strong>${noms[i]}</strong><div class="choix">${[["plus", "Plus fort"], ["moins", "Moins fort"]].map(([r, t]) => `<label class="${r}"><input type="radio" name="rep${i}" data-c="note" data-v="${i}" value="${r}" ${q.reponses.get(i) === r ? "checked" : ""}><span>${t}</span></label>`).join("")}</div></div>`).join("")}</div>
+        <button class="gros" data-a="valider" ${q.reponses.size < cibles.length ? "disabled" : ""}>Valider les réponses</button>`}
+      ${trouves.length ? "" : `<button class="lien" data-a="annuler">Changer de personnage</button>`}${revoirCartes}`, {
+      ...communs, valider,
+      rep: (r) => { q.reponses.set(cibles[0], r); valider(); },
+      note: (r, c) => { q.reponses.set(+c.dataset.v, r); app.querySelector("[data-a=valider]").disabled = q.reponses.size < cibles.length; },
+      annuler: () => { e.question = null; tableDuel(); },
+    });
+  }
+
+  const barres = () => (e.barres[`${qui}>${e.cible}`] ??= new Set());
+  const ficheCible = () => savoir(`Le personnage ${de(noms[e.cible])} est`, sur(e.cible));
+  const marque = () => marquerGrille(e.choix, barres(), ecartes(e.dits, e.cible, e.doubles), deux ? "" : noms[e.cible]);
+  const proposer = (x) => {
+    if (!x) return;
+    const pris = cibles.filter((i) => simple(x) === simple(e.caches[i][0]));
+    for (const i of pris) { noter(i, e.caches[i][0], "trouve"); e.trouves.set(i, qui); partie.scores[qui]++; }
+    const reste = tousLes().filter((i) => !e.trouves.has(i));
+    if (reste.length > 1) { e.question = { nom: x, reponses: new Map() }; return tableDuel(); }
+    if (!deux && reste.length) partie.scores[reste[0]]++;
+    finDuel(reste[0]);
+  };
+  const regle = deux ? ` ${noms[cibles[0]]} dira si le sien est plus fort ou moins fort. Si c'est justement le sien, tu gagnes.`
+    : ` Tous ceux qui sont encore cachés diront si le leur est plus fort ou moins fort. Si c'est justement celui de quelqu'un, tu marques 1 point.${e.doubles ? " Plusieurs joueurs peuvent avoir le même personnage." : ""}`;
+  afficher(`${entete()}${bandeau(noms, [qui], false, -1, suivant)}${annonce(deux ? sur(qui) : e.dits, nom, deux)}
+    <h1>${noms[qui]}, choisis un personnage</h1>
+    <p>Animé : <strong>${h(e.anime)}</strong>.${e.dits.some((d) => d.de === qui) ? "" : regle}</p>
+    ${choixCible(cibles, e.cible, nom)}<div id="fiche">${ficheCible()}</div>
+    ${grille(e.persos, "choisir", dejaDits(e.dits, cibles))}${autreNom}${revoirCartes}${barreChoix}`, {
+    ...communs,
+    cible: (i) => { e.cible = +i; app.querySelector("#fiche").innerHTML = ficheCible(); marque(); },
+    choisir: (x) => { e.choix = e.choix === x ? null : x; marque(); montrerChoix(); },
+    barrer: (x) => { barres().delete(x) || barres().add(x); e.choix = null; marque(); },
+    proposer: () => proposer(e.choix),
+    proposerAutre: () => proposer(nomSaisi(e.persos)),
+  });
+  marque();
+}
+
+function finDuel(dernier) {
+  const deux = partie.noms.length === 2, perdant = 1 - dernier;
+  afficher(`${entete()}<h1>${deux ? `${nom(dernier)} a gagné` : dernier === undefined ? "Tous les personnages sont trouvés" : `Personne n'a trouvé ${nom(dernier)}`}</h1>
+    ${deux ? `<p class="verdict">Le personnage ${de(nom(perdant))} était bien <strong>${h(e.caches[perdant][0])}</strong>.</p>` : dernier === undefined ? "" : "<p>Rester le dernier caché rapporte 1 point.</p>"}
+    ${devoiles(tousLes().map((i) => ({ titre: `${nom(i)} avait`, mot: e.caches[i], fort: i === dernier, note: deux ? "" : e.trouves.has(i) ? `Trouvé par ${nom(e.trouves.get(i))}` : "Jamais trouvé" })))}
+    ${scores()}`, { quitter, suivante });
 }
 
 /* ---------- Démarrage ---------- */

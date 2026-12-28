@@ -37,38 +37,58 @@ export function tirables(donnees, mode, choisis) {
 
 export const cle = (p) => p.a.join("/") + "|" + p.b.join("/");
 
-// regle : "ignore" (mot proche, il ne le sait pas), "sait" (mot proche, il le sait), "sans" (aucun mot)
+/* ---------- Selon le nombre de joueurs (mêmes règles que serveur/salles.sql) ---------- */
+
+export const MAX_JOUEURS = 20;
+// 1 imposteur jusqu'à 6 joueurs, puis un de plus tous les 5 joueurs. À 2, il n'y en a pas : voir « duo ».
+export const nbImposteurs = (n) => (n < 3 ? 0 : Math.floor((n + 3) / 5));
+// En ligne, un tour compte 4 étapes au plus : au-delà de 4 joueurs, on écrit par petits groupes.
+export const nbEtapes = (n) => Math.min(n, 4);
+
+// regle : "ignore" (carte proche, il ne le sait pas), "sait" (carte proche, il le sait), "sans" (aucune carte)
+// À 2 joueurs (« duo ») : la même carte ou deux cartes proches, une fois sur deux.
 export function distribuer({ paquet, graine, manche, nb, mode, regle }) {
   const paire = melanger(paquet, hasard(graine))[(manche - 1) % paquet.length];
   const r = hasard(graine + ":" + manche);
-  const inverse = mode === "personnage" && r() < 0.5;
-  const commun = inverse ? paire.b : paire.a;
-  const autre = regle === "sans" ? null : inverse ? paire.a : paire.b;
-  const imposteur = Math.floor(r() * nb);
+  const inverse = r() < 0.5 && (mode === "personnage" || nb === 2);
+  const [commun, proche] = inverse ? [paire.b, paire.a] : [paire.a, paire.b];
   let premier = Math.floor(r() * nb);
-  // Sans mot, l'imposteur ne peut pas ouvrir la manche.
-  if (regle === "sans" && premier === imposteur) premier = (premier + 1) % nb;
+  if (nb === 2) {
+    const meme = r() < 0.5;
+    return { forme: "duo", paire, meme, ordre: [premier, 1 - premier], cartes: [commun, meme ? commun : proche].map((mot) => ({ mot, averti: false })) };
+  }
+  const places = Array.from({ length: nb }, (_, i) => i);
+  const imposteurs = melanger(places, r).slice(0, nbImposteurs(nb)).sort((a, b) => a - b);
+  // Sans carte, un imposteur ne peut pas ouvrir la manche.
+  while (regle === "sans" && imposteurs.includes(premier)) premier = (premier + 1) % nb;
+  const autre = regle === "sans" ? null : proche;
   return {
-    paire, commun, autre, imposteur,
-    ordre: Array.from({ length: nb }, (_, i) => (premier + i) % nb),
-    cartes: Array.from({ length: nb }, (_, i) => ({
-      mot: i === imposteur ? autre : commun,
-      averti: i === imposteur && regle !== "ignore",
-    })),
+    forme: "imposteur", paire, commun, autre, imposteurs,
+    ordre: places.map((i) => (premier + i) % nb),
+    cartes: places.map((i) => ({ mot: imposteurs.includes(i) ? autre : commun, averti: imposteurs.includes(i) && regle !== "ignore" })),
   };
 }
 
-export function points({ nb, imposteur, demasque, devine }) {
-  return Array.from({ length: nb }, (_, i) =>
-    i === imposteur ? (!demasque ? 2 : devine ? 1 : 0) : demasque && !devine ? 1 : 0);
+// Imposteur jamais démasqué : 2 points. Démasqué mais il devine : 1 point. Sinon : 1 point pour chacun des autres.
+export function points({ nb, imposteurs, demasques, devines }) {
+  const perdus = demasques.filter((i) => !devines.includes(i)).length;
+  return Array.from({ length: nb }, (_, i) => (!imposteurs.includes(i) ? perdus : !demasques.includes(i) ? 2 : devines.includes(i) ? 1 : 0));
 }
 
-/* ---------- Duel ---------- */
+// À 2 : 1 point pour avoir senti juste, 1 de plus pour avoir trouvé la carte de l'autre.
+export const pointsDuo = ({ meme, avis }) => avis.map((a) => (a.meme !== meme ? 0 : !meme && a.trouve ? 2 : 1));
 
 // Comparaison tolérante des noms : majuscules, accents, ponctuation.
-export const simple = (nom) => nom.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+export const simple = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+// « Kakashi Hatake » compte pour « Kakashi », « Todoroki » pour « Shoto Todoroki ».
+export function pareil(essai, mot) {
+  const a = simple(essai), b = simple(mot);
+  return a !== "" && b !== "" && (a === b || (b.length >= 4 && a.includes(b)) || (a.length >= 4 && b.includes(a)));
+}
 
-// Les personnages de chaque animé, une fois chacun : ceux des paires (sauf « Entre animés ») et ceux réservés au duel.
+/* ---------- Plus fort que ---------- */
+
+// Les personnages de chaque animé, une fois chacun : ceux des paires (sauf « Entre animés ») et ceux réservés à ce mode.
 export function equipes(donnees) {
   const l = new Map();
   for (const p of donnees.personnage) {
@@ -80,9 +100,14 @@ export function equipes(donnees) {
   return new Map([...l].map(([g, m]) => [g, [...m.values()].sort((x, y) => x[0].localeCompare(y[0], "fr"))]).filter(([, m]) => m.length >= 4));
 }
 
-export function distribuerDuel({ equipes, animes, graine, manche }) {
-  const anime = melanger(animes, hasard(graine))[(manche - 1) % animes.length];
-  const persos = equipes.get(anime);
-  const caches = melanger(persos, hasard(graine + ":" + manche)).slice(0, 2);
-  return { anime, persos, caches, premier: (manche - 1) % 2 };
+// Un personnage différent chacun, et deux de plus pour garder le doute jusqu'au bout.
+// Si aucun animé coché n'en a assez, plusieurs joueurs peuvent recevoir le même (doubles).
+export function distribuerDuel({ equipes, animes, graine, manche, nb }) {
+  const assez = animes.filter((a) => equipes.get(a).length >= nb + 2);
+  const doubles = !assez.length;
+  const possibles = doubles ? animes : assez;
+  const anime = melanger(possibles, hasard(graine))[(manche - 1) % possibles.length];
+  const persos = equipes.get(anime), r = hasard(graine + ":" + manche);
+  const caches = doubles ? Array.from({ length: nb }, () => persos[Math.floor(r() * persos.length)]) : melanger(persos, r).slice(0, nb);
+  return { forme: "duel", anime, persos, caches, doubles, premier: (manche - 1) % nb };
 }
