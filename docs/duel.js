@@ -2,8 +2,8 @@
 // Un tour : un joueur choisit un personnage, tous ceux qui sont encore cachés disent si le leur est plus fort ou moins fort.
 // dits : ce qui a été dit en public, dans l'ordre. { rang, de, a, nom, rep } : au tour rang, « de » a choisi « nom » ; le
 // personnage de « a » est plus fort (plus), moins fort (moins), ou c'est justement lui (trouve). parti : « a » a quitté la partie.
-import { h, image, fiche, liste, de, que } from "./commun.js?v=52462989";
-import { simple } from "./regles.js?v=52462989";
+import { h, image, fiche, liste, de, que } from "./commun.js?v=f7c88916";
+import { simple } from "./regles.js?v=f7c88916";
 
 const marque = (rep) => `<mark class="${rep}">${{ plus: "plus fort", moins: "moins fort", trouve: "trouvé" }[rep]}</mark>`;
 

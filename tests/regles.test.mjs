@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import donnees from "../docs/donnees.js";
-import { groupes, tirables, distribuer, points, pointsDuo, pareil, nbImposteurs, simple, equipes, distribuerDuel, MAX_JOUEURS } from "../docs/regles.js";
+import { base, groupes, tirables, distribuer, points, pointsDuo, pareil, nbImposteurs, simple, equipes, distribuerDuel, MAX_JOUEURS } from "../docs/regles.js";
 
 const paquetDe = (mode) => tirables(donnees, mode, new Set(groupes(donnees, mode)));
 
@@ -10,9 +10,10 @@ test("nombre d'imposteurs : toujours largement minoritaires", () => {
   for (let n = 3; n <= MAX_JOUEURS; n++) assert.ok(nbImposteurs(n) <= n / 3, "trop d'imposteurs à " + n);
 });
 
-for (const mode of ["personnage", "lieu"]) for (const regle of ["ignore", "sait", "sans"])
+for (const mode of ["personnage", "lieu", "mot", "endroit"]) for (const regle of ["ignore", "sait", "sans"])
   test(`${mode}, imposteur « ${regle} », de 3 à ${MAX_JOUEURS} joueurs : cartes cohérentes`, () => {
     const paquet = paquetDe(mode);
+    if (base(mode) === "lieu") assert.ok(paquet.every((p) => distribuer({ paquet: [p], graine: "z", manche: 1, nb: 5, mode, regle }).commun === p.a), "le lieu tiré est toujours celui de gauche");
     for (let nb = 3; nb <= MAX_JOUEURS; nb++) {
       const vus = Array(nb).fill(0), sortis = new Set();
       for (let manche = 1; manche <= paquet.length; manche++) {
@@ -35,7 +36,7 @@ for (const mode of ["personnage", "lieu"]) for (const regle of ["ignore", "sait"
   });
 
 test("à 2 : même carte ou deux cartes proches, une fois sur deux", () => {
-  for (const mode of ["personnage", "lieu"]) {
+  for (const mode of ["personnage", "lieu", "mot", "endroit"]) {
     const paquet = paquetDe(mode);
     let memes = 0;
     for (let manche = 1; manche <= 400; manche++) {
@@ -56,6 +57,29 @@ test("un animé décoché ne sort jamais, même dans les paires entre animés", 
   const l = tirables(donnees, "personnage", choisis);
   assert.ok(l.some((p) => p.g === "Entre animés"));
   assert.ok(l.every((p) => p.a[1] !== "Naruto" && p.b[1] !== "Naruto"));
+});
+
+test("sans animé : deux mots d'une paire ne se confondent jamais, et rien ne vient des animés", () => {
+  const animes = new Set([...groupes(donnees, "personnage"), ...groupes(donnees, "lieu")]);
+  const persos = new Set([...equipes(donnees).values()].flat().map((x) => simple(x[0])));
+  const permis = new Set(["crocodile", "panda", "dragon", "queen"]); // mots courants qui sont aussi des noms de personnages
+  for (const mode of ["mot", "endroit"]) {
+    assert.ok(groupes(donnees, mode).length >= 8 && donnees[mode].length >= 200, mode);
+    const uniques = new Set();
+    for (const p of donnees[mode]) {
+      assert.ok(!animes.has(p.g), p.g);
+      assert.ok(p.a[1] === p.g && p.b[1] === p.g);
+      assert.ok(!pareil(p.a[0], p.b[0]), `${p.a[0]} / ${p.b[0]}`);
+      for (const [mot] of [p.a, p.b]) {
+        assert.ok(mot.length <= 40 && !/[œæ]/i.test(mot), mot); // le serveur ne sait pas comparer « œ » et « oe »
+        if (mode === "mot") { assert.ok(!uniques.has(simple(mot)), `${mot} est dans deux paires`); uniques.add(simple(mot)); }
+        assert.ok(!persos.has(simple(mot)) || permis.has(simple(mot)), `${mot} est un personnage d'animé`);
+      }
+    }
+  }
+  assert.equal(new Set(donnees.endroit.map((p) => simple(p.a[0]))).size, donnees.endroit.length, "chaque lieu ne sort qu'une fois");
+  assert.ok(donnees.questions.length >= 30 && donnees.questionsAnime.length >= 1);
+  assert.ok(!donnees.questions.some((q) => /luffy|combat|animé/i.test(q)));
 });
 
 test("points", () => {

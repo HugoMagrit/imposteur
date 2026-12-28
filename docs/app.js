@@ -1,9 +1,9 @@
-import donnees from "./donnees.js?v=52462989";
-import { hasard, melanger, tirables, cle, distribuer, distribuerDuel, points, pointsDuo, pareil, simple, MAX_JOUEURS } from "./regles.js?v=52462989";
+import donnees from "./donnees.js?v=f7c88916";
+import { hasard, melanger, base, tirables, cle, distribuer, distribuerDuel, points, pointsDuo, pareil, simple, MAX_JOUEURS } from "./regles.js?v=f7c88916";
 import { app, h, lire, garder, afficher, liste, de, TEXTES, DESCRIPTIONS, resume, fiche, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages,
-  carteImposteur, formulaireAvis, bilanDuo, pointsCommuns, EQUIPES } from "./commun.js?v=52462989";
-import { bandeau, savoir, annonce, decouverte, choixCible, dejaDits, ecartes, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquerGrille, montrerChoix, devoiles } from "./duel.js?v=52462989";
-import { creer, rejoindre, reprendre } from "./salle.js?v=52462989";
+  VERSIONS, versionDe, derniereVersion, choixVersion, questionsDe, carteImposteur, formulaireAvis, bilanDuo, pointsCommuns, EQUIPES } from "./commun.js?v=f7c88916";
+import { bandeau, savoir, annonce, decouverte, choixCible, dejaDits, ecartes, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquerGrille, montrerChoix, devoiles } from "./duel.js?v=f7c88916";
+import { creer, rejoindre, reprendre } from "./salle.js?v=f7c88916";
 
 const graineNeuve = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (o) => o.toString(36)).join("");
 
@@ -26,14 +26,15 @@ export function accueil(message = "") {
       <button class="case" data-a="creer"><strong>Créer une salle</strong><span>Jouez à distance, chacun sur son écran, sans vous parler.</span></button>
       <button class="case" data-a="rejoindre"><strong>Rejoindre une salle</strong><span>Entre le code qu'un ami t'a donné.</span></button>
       <button class="case creuse" data-a="local"><strong>Un seul téléphone</strong><span>Vous êtes ensemble et vous vous le passez.</span></button>
-    </div>`, { creer: () => creer(accueil), rejoindre: () => rejoindre("", accueil), local: choisirMode });
+    </div>`, { creer: () => creer(accueil), rejoindre: () => rejoindre("", accueil), local: () => choisirMode(derniereVersion()) });
 }
 
-function choisirMode() {
-  afficher(`<button class="lien" data-a="retour">Retour</button><h1>À quoi jouez-vous ?</h1>
+function choisirMode(version) {
+  afficher(`<button class="lien" data-a="retour">Retour</button><h1>À quoi jouez-vous ?</h1>${choixVersion(version)}
     <div class="cases">
-      ${["personnage", "lieu", "duel"].map((m) => `<button class="case" data-a="mode" data-v="${m}"><strong>${TEXTES[m].titre}</strong><span>${DESCRIPTIONS[m]}</span></button>`).join("")}
-    </div>`, { retour: () => accueil(), mode: preparer });
+      ${VERSIONS[version].modes.map((m) => `<button class="case" data-a="mode" data-v="${m}"><strong>${TEXTES[m].titre}</strong><span>${DESCRIPTIONS[m]}</span></button>`).join("")}
+    </div>`, { retour: () => accueil(), mode: preparer,
+    version: (v) => { garder("version", v); choisirMode(v); app.querySelector("[name=version]:checked").focus(); } });
 }
 
 /* ---------- Préparation ---------- */
@@ -59,7 +60,7 @@ function ecranPreparation() {
     ${choixAnimes(R)}${R.noms.length > 2 ? choixRegle(R, R.noms.length) : ""}
     <button class="gros" data-a="lancer">Commencer</button>`, {
     ...gestesReglages(R, maj),
-    retour: choisirMode,
+    retour: () => choisirMode(versionDe(R.mode)),
     nom: (v, c) => { R.noms[c.dataset.v] = v; },
     ajouter: () => { R.noms.push(""); redessiner(); app.querySelectorAll(".joueurs input")[R.noms.length - 1].focus(); },
     retirer: (i) => { R.noms.splice(i, 1); redessiner(); },
@@ -103,8 +104,8 @@ function commencer(manche) {
     e = { ...d, cartes: d.caches.map((mot) => ({ mot, averti: false })), qui: d.premier, rang: 0, dits: [], trouves: new Map(), barres: {}, cible: null, choix: null, question: null };
   } else {
     e = { ...distribuer({ paquet: paquet(), mode: partie.mode, regle: partie.regle, ...commun }),
-      tour: 0, dits: partie.noms.map(() => []), idees: melanger(donnees.questions, hasard(partie.graine + "q" + manche)), idee: 0 };
-    garder("vues", [...lire("vues", []).filter((k) => k !== cle(e.paire)), cle(e.paire)].slice(-150));
+      tour: 0, dits: partie.noms.map(() => []), idees: melanger(questionsDe(partie.mode), hasard(partie.graine + "q" + manche)), idee: 0 };
+    garder("vues", [...lire("vues", []).filter((k) => k !== cle(e.paire)), cle(e.paire)].slice(-400));
   }
   passer(0);
 }
@@ -173,15 +174,16 @@ function table() {
   const qui = e.ordre[e.tour % e.ordre.length];
   const communs = { quitter, revoir: (i) => revoir(+i), voter: () => (duo ? avis(0, []) : vote()) };
   const bas = `${tableau()}<div class="actions"><button class="gros creux" data-a="voter">${duo ? "Même carte, ou pas ?" : "Passer au vote"}</button></div>`;
-  if (partie.mode === "personnage") {
+  if (base(partie.mode) === "personnage") {
+    const T = TEXTES[partie.mode];
     const dire = () => {
       const mot = app.querySelector("#mot").value.trim();
       if (mot) e.dits[qui].push({ mot });
       e.tour++; table();
     };
-    afficher(`${entete()}<h1>${nom(qui)}, dis un mot</h1>
-      <p>${duo ? "Assez précis pour comparer, assez vague pour ne pas donner ton personnage." : "Assez précis pour rassurer, assez vague pour ne rien donner à l'imposteur."}</p>
-      <div class="saisie"><input id="mot" data-entree="dire" maxlength="40" placeholder="Noter le mot (facultatif)" aria-label="Mot de ${nom(qui)}" autocomplete="off">
+    afficher(`${entete()}<h1>${nom(qui)}, ${T.dire}</h1>
+      <p>${duo ? `Assez précis pour comparer, assez vague pour ne pas donner ${T.secret}.` : "Assez précis pour rassurer, assez vague pour ne rien donner à l'imposteur."}</p>
+      <div class="saisie"><input id="mot" data-entree="dire" maxlength="40" placeholder="Noter ${T.ledit} (facultatif)" aria-label="Noter ${T.ledit} ${de(nom(qui))}" autocomplete="off">
       <button class="gros" data-a="dire">Suivant</button></div>${bas}`, { ...communs, dire });
     return;
   }
@@ -227,7 +229,7 @@ function resultatDuo(donnes, garde = false) {
     ${bilanDuo(e.meme, donnes.map((a, i) => ({ nom: nom(i), avis: a,
       accepter: !e.meme && a.essai && !a.trouve ? `<button class="lien" data-a="accepter" data-v="${i}">Accepter quand même sa réponse</button>` : "" })))}
     ${devoiles(e.meme ? [{ titre: "Vous aviez", mot: e.cartes[0].mot }] : e.cartes.map((c, i) => ({ titre: `${nom(i)} avait`, mot: c.mot })))}
-    ${!e.meme && partie.mode === "personnage" ? pointsCommuns(e.paire.c) : ""}${scores()}`, {
+    ${!e.meme && base(partie.mode) === "personnage" ? pointsCommuns(e.paire.c) : ""}${scores()}`, {
     quitter, suivante, accepter: (i) => { donnes[i].trouve = true; partie.scores[i]++; resultatDuo(donnes, true); } }, garde);
 }
 
@@ -280,7 +282,7 @@ function resultat(demasques) {
   afficher(`${entete()}<h1>${demasques.length ? "La réponse" : k > 1 ? "Les imposteurs s'échappent" : "L'imposteur s'échappe"}</h1>
     ${libres.length ? `<p class="verdict">${demasques.length ? `<strong>${liste(libres.map(nom))}</strong> ${libres.length > 1 ? "s'échappent" : "s'échappe"}.` : `C'${libres.length > 1 ? "étaient" : "était"} <strong>${liste(libres.map(nom))}</strong>.`}</p>` : ""}
     ${devoiles([{ titre: "Les autres avaient", mot: e.commun }, { titre: k > 1 ? "Les imposteurs avaient" : `${nom(e.imposteurs[0])} avait`, mot: e.autre, fort: true }])}
-    ${partie.mode === "personnage" && e.autre ? pointsCommuns(e.paire.c) : ""}<div id="fin"></div>`,
+    ${base(partie.mode) === "personnage" && e.autre ? pointsCommuns(e.paire.c) : ""}<div id="fin"></div>`,
   { quitter, suivante, devine: (v) => { const i = restants.shift(); if (v === "oui") devines.push(i); suite(); } });
   suite();
 }

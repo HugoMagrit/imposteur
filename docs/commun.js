@@ -1,6 +1,6 @@
 // Affichage et réglages partagés par le jeu sur un téléphone et le jeu en ligne.
-import donnees from "./donnees.js?v=52462989";
-import { groupes, tirables, equipes, nbImposteurs } from "./regles.js?v=52462989";
+import donnees from "./donnees.js?v=f7c88916";
+import { base, groupes, tirables, equipes, nbImposteurs } from "./regles.js?v=f7c88916";
 
 export const app = document.getElementById("app");
 export const h = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -12,10 +12,9 @@ const insecable = (html) => html.replace(/(<textarea[^>]*)?>[^<]+/g, (t, champ) 
 
 let actions = {};
 // garde : même écran redessiné (partie en ligne), on conserve la saisie, le curseur et la position.
-// Un message en cours d'écriture dans la discussion est conservé dans tous les cas.
 export function afficher(html, gestes = {}, garde = false) {
   const actif = garde ? document.activeElement?.id : null;
-  const champs = [...app.querySelectorAll(garde ? "input[id], textarea[id]" : "#message")].map((c) => [c.id, c.value, c.selectionStart, c.selectionEnd]);
+  const champs = (garde ? [...app.querySelectorAll("input[id], textarea[id]")] : []).map((c) => [c.id, c.value, c.selectionStart, c.selectionEnd]);
   const ouverts = garde ? [...app.querySelectorAll("details[open]")].map((d) => d.id) : [];
   const y = scrollY;
   app.innerHTML = insecable(html);
@@ -49,14 +48,32 @@ const voyelle = (nom) => /^[aeiouàâéèêëîïôöùûü]/i.test(nom);
 export const de = (nom) => (voyelle(nom) ? "d'" : "de ") + nom;
 export const que = (nom) => (voyelle(nom) ? "qu'" : "que ") + nom;
 
+/* ---------- Les deux versions du jeu : avec ou sans animé ---------- */
+
+export const VERSIONS = { anime: { titre: "Animé", modes: ["personnage", "lieu", "duel"] }, sans: { titre: "Sans animé", modes: ["mot", "endroit"] } };
+export const versionDe = (mode) => (VERSIONS.sans.modes.includes(mode) ? "sans" : "anime");
+// Le même mode dans l'autre version. « Plus fort que » n'existe qu'avec les animés.
+export const dansVersion = (mode, version) => VERSIONS[version].modes.find((m) => base(m) === base(mode)) ?? VERSIONS[version].modes[0];
+// La dernière version choisie sur cet appareil.
+export const derniereVersion = () => { const v = lire("version", "anime"); return VERSIONS[v] ? v : "anime"; };
+const THEMES = new Set([...groupes(donnees, "mot"), ...groupes(donnees, "endroit")]);
+export const carteSansAnime = (mot) => THEMES.has(mot[1]);
+export const questionsDe = (mode) => (versionDe(mode) === "sans" ? donnees.questions : [...donnees.questions, ...donnees.questionsAnime]);
+
+const LIEU = { titre: "Lieu", le: "le lieu", ton: "Ton lieu", rien: "Tu n'as aucun lieu.", meme: "Le même lieu", differents: "Deux lieux différents", proches: "le même lieu, soit deux lieux proches", pareil: "Même lieu, ou pas ?", dit: "question", dits: "Questions" };
+// dit : ce que chacun écrit à son tour. Avec un mot secret, c'est un indice, pour ne pas confondre les deux.
 export const TEXTES = {
-  personnage: { titre: "Personnage", le: "le personnage", ton: "Ton personnage", rien: "Tu n'as aucun personnage.", meme: "Le même personnage", differents: "Deux personnages différents" },
-  lieu: { titre: "Lieu", le: "le lieu", ton: "Ton lieu", rien: "Tu n'as aucun lieu.", meme: "Le même lieu", differents: "Deux lieux différents" },
+  personnage: { titre: "Personnage", le: "le personnage", ton: "Ton personnage", rien: "Tu n'as aucun personnage.", meme: "Le même personnage", differents: "Deux personnages différents", proches: "le même personnage, soit deux personnages proches", pareil: "Même personnage, ou pas ?", secret: "ton personnage", dire: "dis un mot", dit: "mot", ledit: "le mot", dits: "Mots" },
+  mot: { titre: "Mot secret", le: "le mot secret", ton: "Ton mot secret", rien: "Tu n'as aucun mot secret.", meme: "Le même mot", differents: "Deux mots différents", proches: "le même mot, soit deux mots proches", pareil: "Même mot, ou pas ?", secret: "ton mot secret", dire: "donne un indice", dit: "indice", ledit: "l'indice", dits: "Indices" },
+  lieu: LIEU,
+  endroit: LIEU,
   duel: { titre: "Plus fort que", le: "le personnage", ton: "Ton personnage", rien: "" },
 };
 export const DESCRIPTIONS = {
   personnage: "Tout le monde a le même, sauf l'imposteur. Dites un mot chacun et trouvez l'intrus.",
+  mot: "Tout le monde a le même mot, sauf l'imposteur. Donnez un indice chacun et trouvez l'intrus.",
   lieu: "L'imposteur ne sait pas où vous êtes. Posez-vous des questions pour le coincer.",
+  endroit: "L'imposteur ne sait pas où vous êtes. Posez-vous des questions pour le coincer.",
   duel: "Vos personnages secrets viennent du même animé. Chacun son tour, on choisit un personnage et les autres disent si le leur est plus fort ou moins fort.",
 };
 // Comment le mode se joue à n joueurs, en une ou deux phrases.
@@ -64,7 +81,7 @@ export function resume(mode, n, enLigne) {
   if (n < 2) return "";
   if (mode === "duel") return n === 2 ? "À 2 : le premier qui tombe sur le personnage de l'autre gagne."
     : `À ${n} : tomber sur le personnage de quelqu'un rapporte 1 point. Le dernier que personne n'a trouvé en gagne 1 aussi.`;
-  if (n === 2) return `À 2 : vous avez soit ${mode === "lieu" ? "le même lieu, soit deux lieux proches" : "le même personnage, soit deux personnages proches"}. À la fin, chacun dit ce qu'il en pense.`;
+  if (n === 2) return `À 2 : vous avez soit ${TEXTES[mode].proches}. À la fin, chacun dit ce qu'il en pense.`;
   const k = nbImposteurs(n);
   return `À ${n} : ${k} imposteur${k > 1 ? "s" : ""}.${enLigne && n > 4 ? " Vous écrivez par petits groupes, en même temps." : ""}`;
 }
@@ -80,14 +97,20 @@ export const REGLES = {
     ["sait", "Il a un lieu proche et sait qu'il est l'imposteur"],
     ["ignore", "Il a un lieu proche et ne sait pas qu'il est l'imposteur"],
   ],
+  mot: [
+    ["ignore", "Il a un mot proche et ne sait pas qu'il est l'imposteur"],
+    ["sait", "Il a un mot proche et sait qu'il est l'imposteur"],
+    ["sans", "Il n'a aucun mot"],
+  ],
   duel: [["ignore", ""]], // pas d'imposteur dans ce mode
 };
+REGLES.endroit = REGLES.lieu;
 
 export const image = (nom, anime) => donnees.images[nom + "|" + anime] ?? "";
-// Nom, animé et image d'une carte. Sans image (ou si elle ne charge pas), le nom suffit.
+// Nom, animé et image d'une carte. Sans image (ou si elle ne charge pas), le nom suffit. Sans animé, juste le mot.
 export function fiche(mot, balise = "b") {
   const url = mot[2] ?? image(mot[0], mot[1]);
-  return `${url ? `<img src="${h(url)}" alt="" referrerpolicy="no-referrer">` : ""}<span class="nom"><${balise}${/[^\s-]{11}/.test(mot[0]) ? ' class="long"' : ""}>${h(mot[0])}</${balise}><i>${h(mot[1])}</i></span>`;
+  return `${url ? `<img src="${h(url)}" alt="" referrerpolicy="no-referrer">` : ""}<span class="nom"><${balise}${/[^\s-]{11}/.test(mot[0]) ? ' class="long"' : ""}>${h(mot[0])}</${balise}>${carteSansAnime(mot) ? "" : `<i>${h(mot[1])}</i>`}</span>`;
 }
 addEventListener("error", (ev) => { if (ev.target.tagName === "IMG") ev.target.remove(); }, true);
 
@@ -98,11 +121,15 @@ export function reglagesDe(mode) {
   return { mode, tous, regle: REGLES[mode].some(([r]) => r === memo.regle) ? memo.regle : REGLES[mode][0][0],
     tours: memo.tours ?? 2, choisis: new Set(tous.filter((a) => !exclus.has(a))) };
 }
-export const garderReglages = (R) => garder("reglages." + R.mode, { regle: R.regle, tours: R.tours, exclus: R.tous.filter((a) => !R.choisis.has(a)) });
+export const garderReglages = (R) => {
+  garder("version", versionDe(R.mode));
+  garder("reglages." + R.mode, { regle: R.regle, tours: R.tours, exclus: R.tous.filter((a) => !R.choisis.has(a)) });
+};
 export const compter = (R) => (R.mode === "duel" ? R.choisis.size : tirables(donnees, R.mode, R.choisis).length);
-export const texteCompte = (R) => { const n = compter(R); return n ? (R.mode === "duel" ? "Un animé est tiré au sort parmi ceux que tu as cochés." : `${n} ${R.mode === "lieu" ? "lieux" : "paires"} dans la pioche.`) : "Coche au moins un animé pour jouer."; };
+export const texteCompte = (R) => { const n = compter(R); return n ? (R.mode === "duel" ? "Un animé est tiré au sort parmi ceux que tu as cochés." : `${n} ${base(R.mode) === "lieu" ? "lieux" : "paires"} dans la pioche.`) : `Coche au moins un ${versionDe(R.mode) === "sans" ? "thème" : "animé"} pour jouer.`; };
 
-export const choixAnimes = (R) => `<section><h2>Animés</h2>
+export const choixVersion = (version) => `<div class="choix deux" role="radiogroup" aria-label="Version du jeu">${Object.entries(VERSIONS).map(([v, { titre }]) => `<label><input type="radio" name="version" data-c="version" value="${v}" ${v === version ? "checked" : ""}><span>${titre}</span></label>`).join("")}</div>`;
+export const choixAnimes = (R) => `<section><h2>${versionDe(R.mode) === "sans" ? "Thèmes" : "Animés"}</h2>
   <p class="outils"><button class="lien" data-a="tout">Tout cocher</button><button class="lien" data-a="rien">Tout décocher</button></p>
   <div class="choix">${R.tous.map((a) => `<label><input type="checkbox" data-c="anime" value="${h(a)}" ${R.choisis.has(a) ? "checked" : ""}><span>${h(a)}</span></label>`).join("")}</div>
   <p id="compte" role="status">${texteCompte(R)}</p></section>`;

@@ -1,11 +1,11 @@
 // Jeu en ligne : la salle est tenue par le serveur (serveur/salles.sql), l'écran la relit régulièrement.
 // v.attendus : les joueurs dont le serveur attend quelque chose à cette étape.
-import donnees from "./donnees.js?v=52462989";
-import { tirables, melanger, nbEtapes, MAX_JOUEURS } from "./regles.js?v=52462989";
-import { URL_API, CLE } from "./config.js?v=52462989";
+import donnees from "./donnees.js?v=f7c88916";
+import { base, groupes, tirables, melanger, nbEtapes, MAX_JOUEURS } from "./regles.js?v=f7c88916";
+import { URL_API, CLE } from "./config.js?v=f7c88916";
 import { app, h, lire, garder, afficher, liste, de, TEXTES, DESCRIPTIONS, REGLES, resume, fiche, image, reglagesDe, garderReglages, compter, choixAnimes, choixRegle, gestesReglages,
-  carteImposteur, formulaireAvis, bilanDuo, pointsCommuns, EQUIPES } from "./commun.js?v=52462989";
-import { bandeau, savoir, annonce, decouverte, choixCible, dejaDits, ecartes, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquerGrille, montrerChoix, devoiles } from "./duel.js?v=52462989";
+  VERSIONS, versionDe, dansVersion, derniereVersion, choixVersion, carteSansAnime, questionsDe, carteImposteur, formulaireAvis, bilanDuo, pointsCommuns, EQUIPES } from "./commun.js?v=f7c88916";
+import { bandeau, savoir, annonce, decouverte, choixCible, dejaDits, ecartes, grille, proposee, autreNom, nomSaisi, barreChoix, barreReponse, marquerGrille, montrerChoix, devoiles } from "./duel.js?v=f7c88916";
 
 const PROTO = 3; // à changer en même temps que dans serveur/salles.sql
 
@@ -16,7 +16,7 @@ const MESSAGES = {
   TROP_DE_SALLES: "Trop de salles sont ouvertes. Réessaie plus tard.",
   NOM_VIDE: "Écris ton nom.",
   TEXTE_VIDE: "Écris quelque chose avant d'envoyer.",
-  MOT_INTERDIT: "Tu ne peux pas écrire le nom qui est sur ta carte.",
+  MOT_INTERDIT: "Tu ne peux pas écrire ce qui est sur ta carte.",
   DEUX_JOUEURS: "Il faut au moins deux joueurs connectés.",
   PAS_HOTE: "Seul l'hôte de la salle peut faire ça.",
   PAS_TON_TOUR: "Ce n'est pas ton tour.",
@@ -48,6 +48,7 @@ let R = null;       // réglages (hôte)
 let sortie = null;  // retour à l'accueil
 let duel = { manche: "", choix: null, cible: null, barres: {} }; // Plus fort que : choix et personnages barrés, propres à cet écran
 let minuteur = 0, lecture = 0, erreur = "", coupure = false, idees = [], cible = null, avis = null, ecran = "";
+let brouillon = ""; // message en cours d'écriture, gardé même quand un écran sans discussion s'intercale
 
 /* ---------- Entrer dans une salle ---------- */
 
@@ -91,7 +92,7 @@ export function reprendre(code, retour) {
 }
 
 function ouvrir(s) {
-  S = s; v = null; R = null; erreur = ""; ecran = "";
+  S = s; v = null; R = null; erreur = ""; ecran = ""; brouillon = "";
   garder("salle", s);
   history.replaceState(null, "", "#" + s.code);
   afficher(`<h1>Salle ${h(s.code)}</h1><p>Connexion…</p>`);
@@ -158,6 +159,13 @@ const attendu = () => v.attendus.includes(v.moi);
 const autresAttendus = () => v.attendus.filter((i) => i !== v.moi);
 const quiManque = (f) => { const l = autresAttendus(); return l.length > 6 ? `${l.length} joueurs` : liste(l.map(f)); };
 const pluriel = (l) => (l.length > 1 ? "s" : "");
+// Le serveur ne connaît que les modes de base. La version (avec ou sans animé) se lit dans les réglages de la salle
+// et, pour la manche, sur les cartes : l'hôte peut déjà avoir changé les réglages quand on regarde le résultat.
+const modeChoisi = () => dansVersion(v.mode, VERSIONS[v.reglages.version] ? v.reglages.version : "anime");
+function modeManche() {
+  const mot = v.carte?.mot ?? v.commun ?? Object.values(v.cartes ?? {})[0];
+  return mot ? dansVersion(v.mode_manche, carteSansAnime(mot) ? "sans" : "anime") : v.phase === "fin" ? v.mode_manche : modeChoisi();
+}
 
 function entete() {
   const tour = (v.phase === "tour" || v.phase === "reponse") && v.tours > 1 ? `, tour ${Math.floor(v.rang / nbEtapes(v.ordre.length)) + 1} sur ${v.tours}` : "";
@@ -167,7 +175,7 @@ function entete() {
 
 function maCarte() {
   if (!v.dedans) return `<p class="note">La manche a commencé sans toi. Tu joueras à la prochaine.</p>`;
-  const T = TEXTES[v.mode_manche], mot = v.mien ?? v.carte.mot;
+  const T = TEXTES[modeManche()], mot = v.mien ?? v.carte.mot;
   return `<div class="macarte" aria-label="${T.ton}">${v.carte?.averti ? carteImposteur(v.nb_imposteurs, T, mot) : fiche(mot)}</div>`;
 }
 
@@ -194,21 +202,22 @@ const arret = () => (hote() ? `<button class="lien" data-a="arreter">Arrêter la
 
 function reglagesHote(ouvert) {
   if (!hote()) {
-    const animes = v.reglages.animes, duo = connectes() === 2;
-    return `<section><h2>${TEXTES[v.mode].titre}</h2><p>${DESCRIPTIONS[v.mode]}</p>
-      ${v.mode === "duel" || duo ? "" : `<p>${REGLES[v.mode].find(([r]) => r === v.regle)[1].replace(/^Il/, "L'imposteur")}.</p>`}
-      ${v.mode === "duel" ? "" : `<p>${v.tours} ${v.mode === "lieu" ? "question" : "mot"}${v.tours > 1 ? "s" : ""} par joueur.</p>`}
-      ${animes?.length ? `<p>Animés : ${animes.map(h).join(", ")}.</p>` : ""}</section>`;
+    const animes = v.reglages.animes, duo = connectes() === 2, mode = modeChoisi(), T = TEXTES[mode], sans = versionDe(mode) === "sans";
+    return `<section><h2>${T.titre}${sans ? ", sans animé" : ""}</h2><p>${DESCRIPTIONS[mode]}</p>
+      ${v.mode === "duel" || duo ? "" : `<p>${REGLES[mode].find(([r]) => r === v.regle)[1].replace(/^Il/, "L'imposteur")}.</p>`}
+      ${v.mode === "duel" ? "" : `<p>${v.tours} ${T.dit}${v.tours > 1 ? "s" : ""} par joueur.</p>`}
+      ${!animes?.length ? "" : sans && animes.length === groupes(donnees, mode).length ? "<p>Tous les thèmes.</p>" : `<p>${sans ? "Thèmes" : "Animés"} : ${animes.map(h).join(", ")}.</p>`}</section>`;
   }
-  const corps = `<section><h2>Mode</h2><div class="choix deux">${["personnage", "lieu", "duel"].map((m) => `<label><input type="radio" name="mode" data-c="mode" value="${m}" ${R.mode === m ? "checked" : ""}><span>${TEXTES[m].titre}</span></label>`).join("")}</div>
+  const corps = `<section><h2>Version</h2>${choixVersion(versionDe(R.mode))}</section>
+    <section><h2>Mode</h2><div class="choix deux">${VERSIONS[versionDe(R.mode)].modes.map((m) => `<label><input type="radio" name="mode" data-c="mode" value="${m}" ${R.mode === m ? "checked" : ""}><span>${TEXTES[m].titre}</span></label>`).join("")}</div>
       <p class="note">${DESCRIPTIONS[R.mode]}</p></section>
     ${choixAnimes(R)}${choixRegle(R, connectes())}
-    ${R.mode === "duel" ? "" : `<section><h2>${R.mode === "lieu" ? "Questions" : "Mots"} par joueur</h2><div class="choix">${[1, 2, 3, 4].map((n) => `<label><input type="radio" name="tours" data-c="tours" value="${n}" ${R.tours === n ? "checked" : ""}><span>${n}</span></label>`).join("")}</div></section>`}`;
+    ${R.mode === "duel" ? "" : `<section><h2>${TEXTES[R.mode].dits} par joueur</h2><div class="choix">${[1, 2, 3, 4].map((n) => `<label><input type="radio" name="tours" data-c="tours" value="${n}" ${R.tours === n ? "checked" : ""}><span>${n}</span></label>`).join("")}</div></section>`}`;
   return ouvert ? corps : `<details id="reglages"><summary>Changer les réglages</summary>${corps}</details>`;
 }
 
 function lancement() {
-  const n = connectes(), regles = resume(hote() ? R.mode : v.mode, n, true);
+  const n = connectes(), regles = resume(hote() ? R.mode : modeChoisi(), n, true);
   return `${regles ? `<p class="resume" role="status">${regles}</p>` : ""}${!hote() ? `<p class="note" role="status">${nom(v.hote)} lance la ${v.manche ? "manche suivante" : "partie"}.</p>`
     : `<button class="gros" data-a="lancer" ${n < 2 || !compter(R) ? "disabled" : ""}>${v.manche ? "Manche suivante" : "Lancer la partie"}</button>${n < 2 ? `<p class="note" role="status">Il faut au moins deux joueurs connectés.</p>` : ""}`}`;
 }
@@ -222,14 +231,17 @@ const suiteDeManche = () => `<section><h2>Scores</h2>${listeJoueurs(true)}</sect
 
 function dessiner() {
   if (!v) return;
-  if (hote() && !R) R = reglagesDe(v.reglages.animes ? v.mode : "personnage");
+  if (hote() && !R) {
+    R = reglagesDe(v.reglages.animes ? modeChoisi() : VERSIONS[derniereVersion()].modes[0]);
+    if (!v.reglages.animes && v.phase === "salon") envoyerReglages().catch(() => {}); // salle neuve : les autres voient tout de suite à quoi on joue
+  }
   if (!hote()) R = null;
   const enManche = v.phase !== "salon" && v.phase !== "fin", aMoi = enManche && attendu();
   document.title = aMoi ? "À toi ! L'imposteur" : "L'imposteur";
   // Un nouvel écran remonte en haut de page. Tant qu'on attend les autres, ou pendant un vote, l'écran ne bouge pas.
   const cleEcran = [v.manche, enManche && !aMoi && v.phase !== "vote" ? "attente" : [v.phase, v.rang]].join();
   const garde = cleEcran === ecran;
-  if (!garde) { cible = avis = duel.choix = duel.marque = null; if (v.phase === "tour") idees = melanger(donnees.questions, Math.random); }
+  if (!garde) { cible = avis = duel.choix = duel.marque = null; if (v.phase === "tour") idees = melanger(questionsDe(modeManche()), Math.random); }
   ecran = cleEcran;
 
   const g = {
@@ -247,7 +259,10 @@ function dessiner() {
   if (hote() && !enManche) Object.assign(g, gestesHote());
   const ecrans = { salon: ecranSalon, tour: ecranTour, reponse: ecranReponse, vote: ecranVote, chance: ecranChance, avis: ecranAvis, duel: ecranDuel, duel_reponse: ecranDuel,
     fin: { imposteur: finImposteurs, duo: finDuo, duel: finDuel }[v.forme] };
+  brouillon = app.querySelector("#message")?.value ?? brouillon;
   afficher(entete() + ecrans[v.phase](g), g, garde);
+  const message = app.querySelector("#message");
+  if (message) message.value = brouillon;
   if (v.phase === "duel" || v.phase === "duel_reponse") duel.marque?.();
   const fil = app.querySelector("#fil");
   if (fil) fil.scrollTop = fil.scrollHeight;
@@ -272,17 +287,17 @@ function cibleParDefaut() {
 }
 
 function ecranTour(g) {
-  const lieu = v.mode_manche === "lieu", duo = v.forme === "duo", avec = autresAttendus();
+  const lieu = v.mode_manche === "lieu", duo = v.forme === "duo", avec = autresAttendus(), T = TEXTES[modeManche()], dit = `Ton ${T.dit}`;
   if (!attendu()) {
     const envoi = v.mon_envoi;
     return `<h1>${envoi ? "C'est envoyé" : `Au tour de ${noms(avec)}`}</h1>
-      ${envoi ? `<p>${lieu ? `Ta question à ${nom(envoi.a)}` : "Ton mot"} : « ${h(lieu ? envoi.texte : envoi)} ». Tout s'affichera en même temps.</p>` : ""}${maCarte()}${attente("", !!envoi)}${tableau()}${arret()}`;
+      ${envoi ? `<p>${lieu ? `Ta question à ${nom(envoi.a)}` : dit} : « ${h(lieu ? envoi.texte : envoi)} ». Tout s'affichera en même temps.</p>` : ""}${maCarte()}${attente("", !!envoi)}${tableau()}${arret()}`;
   }
   const ensemble = avec.length ? `<p class="note">${noms(avec)} ${avec.length > 1 ? "écrivent" : "écrit"} en même temps que toi. Tout s'affichera ensemble.</p>` : "";
   if (!lieu) {
     g.dire = () => faire("dire", { p_texte: app.querySelector("#mot").value, p_cible: null }, app.querySelector("[data-a=dire]"));
-    return `<h1>À toi, dis un mot</h1>${maCarte()}<div class="ligne"><input id="mot" maxlength="40" placeholder="Ton mot" aria-label="Ton mot" autocomplete="off" data-entree="dire"><button class="gros" data-a="dire">Envoyer</button></div>
-      <p class="note">${duo ? "Assez précis pour comparer, assez vague pour ne pas donner ton personnage." : "Assez précis pour rassurer, assez vague pour ne rien donner à l'imposteur."}</p>${ensemble}${tableau()}${arret()}`;
+    return `<h1>À toi, ${T.dire}</h1>${maCarte()}<div class="ligne"><input id="mot" maxlength="40" placeholder="${dit}" aria-label="${dit}" autocomplete="off" data-entree="dire"><button class="gros" data-a="dire">Envoyer</button></div>
+      <p class="note">${duo ? `Assez précis pour comparer, assez vague pour ne pas donner ${T.secret}.` : "Assez précis pour rassurer, assez vague pour ne rien donner à l'imposteur."}</p>${ensemble}${tableau()}${arret()}`;
   }
   const autres = v.ordre.filter((i) => i !== v.moi && present(i));
   if (!autres.includes(cible)) cible = cibleParDefaut();
@@ -323,7 +338,7 @@ function ecranVote(g) {
 }
 
 function ecranChance(g) {
-  const T = TEXTES[v.mode_manche], l = v.demasques;
+  const T = TEXTES[modeManche()], l = v.demasques;
   if (attendu()) {
     g.deviner = () => faire("deviner", { p_texte: app.querySelector("#essai").value }, app.querySelector("[data-a=deviner]"));
     return `<h1>Le vote te désigne</h1><p>Dernière chance : quel est ${T.le} des autres ?</p><div class="ligne"><input id="essai" maxlength="60" placeholder="Ta réponse" aria-label="Ta réponse" autocomplete="off" data-entree="deviner"><button class="gros" data-a="deviner">Valider</button></div>${maCarte()}${tableau()}${arret()}`;
@@ -336,7 +351,7 @@ function ecranAvis(g) {
   if (!attendu()) return `<h1>${v.dedans ? "Réponse envoyée" : "Même carte, ou pas ?"}</h1>${attente()}${maCarte()}${tableau()}${arret()}`;
   g.avis = (x) => { avis = x === "true"; dessiner(); };
   g.valider = () => faire("avis", { p_meme: avis, p_texte: app.querySelector("#essai")?.value ?? "" }, app.querySelector("[data-a=valider]"));
-  return `<h1>Même ${v.mode_manche === "lieu" ? "lieu" : "personnage"}, ou pas ?</h1><p>D'après toi, ${nom(autre)} et toi, vous avez…</p>${formulaireAvis(v.mode_manche, nom(autre), avis)}${maCarte()}${tableau()}${arret()}`;
+  return `<h1>${TEXTES[modeManche()].pareil}</h1><p>D'après toi, ${nom(autre)} et toi, vous avez…</p>${formulaireAvis(modeManche(), nom(autre), avis)}${maCarte()}${tableau()}${arret()}`;
 }
 
 function finImposteurs(g) {
@@ -357,7 +372,7 @@ function finImposteurs(g) {
 }
 
 function finDuo(g) {
-  const T = TEXTES[v.mode_manche];
+  const T = TEXTES[modeManche()];
   g.accepter = (x, b) => faire("accepter", { p_qui: +x }, b);
   return `<h1>${v.meme ? T.meme : T.differents}</h1>
     ${bilanDuo(v.meme, v.ordre.map((i) => { const a = v.avis[i]; return { nom: nom(i) + toi(i), avis: a,
@@ -447,10 +462,12 @@ function finDuel() {
 
 /* ---------- Réglages et lancement (hôte) ---------- */
 
+const envoyerReglages = () => appeler("regler", { p_code: S.code, p_jeton: S.jeton, p_mode: base(R.mode), p_regle: R.regle, p_tours: R.tours,
+  p_reglages: { version: versionDe(R.mode), animes: R.tous.filter((a) => R.choisis.has(a)) } });
+
 function gestesHote() {
   let envoi;
-  const envoyer = () => { garderReglages(R); return appeler("regler", { p_code: S.code, p_jeton: S.jeton, p_mode: R.mode, p_regle: R.regle, p_tours: R.tours,
-    p_reglages: { animes: R.tous.filter((a) => R.choisis.has(a)) } }); };
+  const envoyer = () => { garderReglages(R); return envoyerReglages(); };
   // Les réglages partent un peu après le dernier clic, pour que les autres les voient.
   const change = () => {
     const b = app.querySelector("[data-a=lancer]");
@@ -462,6 +479,7 @@ function gestesHote() {
   return {
     ...gestesReglages(R, change),
     mode: (m) => { R = reglagesDe(m); change(); dessiner(); },
+    version: (x) => { R = reglagesDe(dansVersion(R.mode, x)); change(); dessiner(); },
     tours: (n) => { R.tours = +n; change(); },
     lancer: async (_, b) => {
       clearTimeout(envoi); b.disabled = true; erreur = "";

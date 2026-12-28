@@ -40,10 +40,19 @@ def lire_tableau(texte):
     return rangs
 
 
+def lire_parties(texte):
+    """Découpe une note en parties : [(titre, contenu)] pour chaque « ## Titre »."""
+    l = re.split(r"^##[ \t]+(.+?)[ \t]*$", texte, flags=re.M)
+    return [(unicodedata.normalize("NFC", nettoyer(t)), c) for t, c in zip(l[1::2], l[2::2])]
+
+
+def lire_puces(texte):
+    return [p for l in texte.splitlines() if re.match(r"[-*] ", l) and (p := nettoyer(l[2:]))]
+
+
 def lire_duel(texte):
     """Puces de la partie « Personnages du duel » d'une note d'animé."""
-    m = re.search(r"^## Personnages du duel[ \t]*\n(.*?)(?=^#|\Z)", texte, re.M | re.S)
-    return [n for l in m.group(1).splitlines() if re.match(r"[-*] ", l) and (n := nettoyer(l[2:]))] if m else []
+    return [n for titre, contenu in lire_parties(texte) if titre == "Personnages du duel" for n in lire_puces(contenu)]
 
 
 def simple(nom):
@@ -83,6 +92,7 @@ def main():
     verifier_cle()
     base = trouver_base()
     personnages, lieux, questions, vus, notes, images, duel = [], [], [], set(), [], {}, {}
+    mots, endroits, questions_anime = [], [], []  # version sans animé, et questions réservées aux animés
     for note in base.rglob("*.md"):
         texte = note.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
         if propriete(texte, "type") == "imposteur":
@@ -91,7 +101,24 @@ def main():
     for _, nom, texte in sorted(notes):
         mode = propriete(texte, "mode")
         if mode == "questions":
-            questions += [nettoyer(l[2:]) for l in texte.splitlines() if l.startswith("- ") and l[2:].strip()]
+            questions += lire_puces(re.split(r"^## ", texte, maxsplit=1, flags=re.M)[0])
+            for titre, contenu in lire_parties(texte):
+                (questions_anime if "animé" in titre.lower() else questions).extend(lire_puces(contenu))
+        elif mode in ("mot", "endroit"):
+            for theme, contenu in lire_parties(texte):
+                for a, b, _ in lire_tableau(contenu):
+                    cle = (mode, frozenset((simple(a), simple(b))))
+                    if not simple(a) or not simple(b) or len(cle[1]) < 2 or cle in vus or max(len(a), len(b)) > 60:
+                        print(f"  ! {nom}, {theme} : ligne ignorée (case vide, trop longue ou paire en double) : {a} / {b}")
+                        continue
+                    vus.add(cle)
+                    if mode == "mot":
+                        mots.append(dict(g=theme, a=[a, theme], b=[b, theme], c=""))
+                        continue
+                    for x, y in ((a, b), (b, a)):  # chacun des deux lieux peut sortir, une seule fois
+                        if (mode, simple(x)) not in vus:
+                            vus.add((mode, simple(x)))
+                            endroits.append(dict(g=theme, a=[x, theme], b=[y, theme], c=""))
         elif mode == "personnage":
             for a, b, commun in lire_tableau(texte):
                 defaut = None if nom == "Entre animés" else nom
@@ -121,20 +148,24 @@ def main():
                     continue
                 vus.add((lieu, anime))
                 lieux.append(dict(g=anime, a=[lieu, anime], b=[proche, anime], c=""))
-    if not personnages or not lieux or not questions:
-        sys.exit("Il manque des personnages, des lieux ou des questions : rien n'a été modifié.")
+    if not all((personnages, lieux, questions, mots, endroits)):
+        sys.exit("Il manque des personnages, des mots, des lieux ou des questions : rien n'a été modifié.")
+    animes = {p["g"] for p in personnages + lieux}
+    if pris := {p["g"] for p in mots + endroits} & animes:
+        sys.exit(f"Un thème sans animé porte le nom d'un animé : renomme-le ({', '.join(sorted(pris))}). Rien n'a été modifié.")
     noms = {f"{n}|{a}" for p in personnages for n, a in (p["a"], p["b"])} | {f"{n}|{a}" for a, l in duel.items() for n in l}
     images = {k: v for k, v in sorted(images.items()) if k in noms}
     for k in sorted(noms - images.keys()):
         print(f"  ! sans image : {k.replace('|', ' (')})")
-    donnees = dict(personnage=personnages, lieu=lieux, questions=questions, images=images, duel=duel)
+    donnees = dict(personnage=personnages, lieu=lieux, questions=questions, questionsAnime=questions_anime, images=images, duel=duel, mot=mots, endroit=endroits)
     version = hashlib.sha256(json.dumps(donnees, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:6]
     donnees = dict(version=version, **donnees)
     (RACINE / "docs" / "donnees.js").write_text(
         "// Généré depuis le coffre Obsidian par outils/generer.py : ne pas modifier à la main.\nexport default "
         + json.dumps(donnees, ensure_ascii=False, separators=(",", ":")) + ";\n", encoding="utf-8", newline="\n")
     versionner()
-    print(f"{len(personnages)} paires de personnages, {sum(map(len, duel.values()))} personnages en plus pour le duel, {len(lieux)} lieux, {len(questions)} questions, {len(images)} images (version {version})")
+    print(f"Avec animé : {len(personnages)} paires de personnages, {sum(map(len, duel.values()))} personnages en plus pour le duel, {len(lieux)} lieux, {len(images)} images.")
+    print(f"Sans animé : {len(mots)} paires de mots, {len(endroits)} lieux. Questions : {len(questions)}, plus {len(questions_anime)} avec les animés (version {version}).")
 
 
 main()

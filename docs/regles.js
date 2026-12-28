@@ -26,6 +26,10 @@ export function melanger(liste, r) {
   return l;
 }
 
+// Sans animé, « mot » se joue comme « personnage » et « endroit » comme « lieu », avec d'autres listes.
+// Le serveur ne connaît que ces modes de base.
+export const base = (mode) => ({ mot: "personnage", endroit: "lieu" })[mode] ?? mode;
+
 export const groupes = (donnees, mode) => [...new Set(donnees[mode].map((p) => p.g))];
 
 // Une paire « entre animés » n'est gardée que si ses deux animés sont cochés.
@@ -50,7 +54,7 @@ export const nbEtapes = (n) => Math.min(n, 4);
 export function distribuer({ paquet, graine, manche, nb, mode, regle }) {
   const paire = melanger(paquet, hasard(graine))[(manche - 1) % paquet.length];
   const r = hasard(graine + ":" + manche);
-  const inverse = r() < 0.5 && (mode === "personnage" || nb === 2);
+  const inverse = r() < 0.5 && (base(mode) === "personnage" || nb === 2);
   const [commun, proche] = inverse ? [paire.b, paire.a] : [paire.a, paire.b];
   let premier = Math.floor(r() * nb);
   if (nb === 2) {
